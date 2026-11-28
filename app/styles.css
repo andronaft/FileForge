@@ -79,7 +79,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: linear-gradient(180deg, var(--accent), var(--accent-2)); color: var(--accent-text); border-color: transparent; font-weight: 600; box-shadow: 0 1px 2px rgba(255, 106, 26, .35); }
 button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #ff9a42, #ff7426); border-color: transparent; }
-button.link { background: none; border: none; padding: 0 2px; color: var(--accent-ink); text-decoration: underline; display: inline-block; min-height: 24px; min-width: 24px; vertical-align: baseline; } /* 24px target (WCAG 2.5.8) */
+button.link { background: none; border: none; padding: 5px 2px; margin: 0 -2px; color: var(--accent-ink); text-decoration: underline; display: inline; } /* inline padding: a 24px target (WCAG 2.5.8) without moving the text around it */
 button.icon { padding: 6px; line-height: 1; border-radius: var(--radius-s); }
 button.icon.mini { padding: 1px 6px; }
 button.ghost { background: transparent; }
@@ -279,7 +279,8 @@ button.thumb:focus-visible { box-shadow: var(--ring); }
 /* Fields line up by label and control, so a hint under one field does not push its neighbours down. A bare
    checkbox, caption or button beside fields drops to the control line: 23px is the label line plus the field gap.
    A row without labelled fields (a caption and its checkboxes, a select and a button) is centred instead. */
-.row { display: flex; flex-wrap: wrap; gap: 18px 20px; align-items: flex-start; } /* 18px: wrapped checkboxes keep a 24px clear space (WCAG 2.5.8) */
+.row { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: flex-start; }
+@media (max-width: 480px) { .row { row-gap: 18px; } } /* on a phone, wrapped checkboxes keep a 24px clear space (WCAG 2.5.8) */
 .row:has(> .field) > :is(.check, .field-label, button, .actions) { margin-top: 23px; }
 .row:has(> .field) > :is(.check, .field-label) { display: inline-flex; align-items: center; min-height: 38px; padding-bottom: 0; }
 .row:has(> .field) > button.small { margin-top: 27px; }
