@@ -495,7 +495,8 @@ function renderHome(keepScroll = false) {
   renderNav();
   const search = el("button", { type: "button", class: "home-search", onclick: () => openPalette() }, [icon("search"), el("span", { text: t("Search {n} tools…", { n: tools.length }) }), el("kbd", { text: `${MOD} K` })]);
   const fileInput = el("input", { type: "file", hidden: true, multiple: true, onchange: () => { openFiles([...fileInput.files]); fileInput.value = ""; } });
-  const drop = el("section", { class: "dropzone home-drop", tabindex: "0", role: "button", "aria-label": "Choose files" }, [
+  // A plain box with real buttons inside: a role=button around other buttons hides them from screen readers (WCAG 4.1.2).
+  const drop = el("section", { class: "dropzone home-drop", "aria-label": "Choose files" }, [
     fileInput,
     el("div", { class: "dz-inner" }, [
       icon("upload", 28),
@@ -503,7 +504,6 @@ function renderHome(keepScroll = false) {
       el("div", { class: "dz-hint", text: "FileForge shows the tools that can open it: pick one, or press Enter for the suggested one" }),
     ]),
   ]);
-  drop.addEventListener("keydown", (e) => { if (e.target === drop && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); fileInput.click(); } });
   ui.dropzone = drop;
   const recent = recentIds().map((id) => tools.find((x) => x.id === id));
   const favs = favIds().map((id) => tools.find((x) => x.id === id));
@@ -569,7 +569,7 @@ function mount() {
       folderInput.value = "";
     },
   }) : null;
-  const dropzone = el("section", { class: "dropzone", tabindex: "0", role: "button", "aria-label": tool.multiple === false ? "Choose a file" : "Choose files" }, [
+  const dropzone = el("section", { class: "dropzone", "aria-label": tool.multiple === false ? "Choose a file" : "Choose files" }, [
     fileInput,
     el("div", { class: "dz-inner" }, [
       icon("upload", 24),
@@ -582,8 +582,6 @@ function mount() {
       el("div", { class: "dz-hint", text: tool.hint || "" }),
     ]),
   ]);
-  // Only when the box itself has the focus: Enter on "a folder" inside it must stay that button's own.
-  dropzone.addEventListener("keydown", (e) => { if (e.target === dropzone && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); fileInput.click(); } });
   ui.dropzone = dropzone;
 
   ui.fileList = el("section", { class: "file-list" });
@@ -833,7 +831,7 @@ function retypeOptions(kept) {
 /** After the file list was rebuilt: the focus goes back to the same button of row `i` (or one that is enabled). */
 function focusRow(i, act) {
   const row = ui.fileList.querySelectorAll("li")[i];
-  if (!row) { ui.dropzone?.focus(); return; }
+  if (!row) { ui.dropzone?.querySelector("button")?.focus(); return; }
   (row.querySelector(`[data-act="${act}"]:not(:disabled)`) || row.querySelector("[data-act]:not(:disabled)"))?.focus();
 }
 
