@@ -79,7 +79,7 @@ button:active:not(:disabled) { transform: translateY(1px); }
 button:disabled { opacity: .5; cursor: default; }
 button.primary { background: linear-gradient(180deg, var(--accent), var(--accent-2)); color: var(--accent-text); border-color: transparent; font-weight: 600; box-shadow: 0 1px 2px rgba(255, 106, 26, .35); }
 button.primary:hover:not(:disabled) { background: linear-gradient(180deg, #ff9a42, #ff7426); border-color: transparent; }
-button.link { background: none; border: none; padding: 0; color: var(--accent-ink); text-decoration: underline; display: inline; }
+button.link { background: none; border: none; padding: 0 2px; color: var(--accent-ink); text-decoration: underline; display: inline-block; min-height: 24px; min-width: 24px; vertical-align: baseline; } /* 24px target (WCAG 2.5.8) */
 button.icon { padding: 6px; line-height: 1; border-radius: var(--radius-s); }
 button.icon.mini { padding: 1px 6px; }
 button.ghost { background: transparent; }
@@ -125,7 +125,7 @@ select { padding-right: 28px; appearance: none; background-image: linear-gradien
 .nav-group { display: flex; align-items: center; gap: 6px; width: calc(100% - 4px); margin: 12px 2px 4px; padding: 4px 8px; background: none; border: none; border-radius: var(--radius-s); font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); cursor: pointer; }
 .nav-group:hover:not(:disabled) { background: var(--surface-2); border: none; color: var(--text); }
 .nav-group-title { flex: 1; text-align: left; }
-.nav-count { font-weight: 500; letter-spacing: 0; opacity: .7; }
+.nav-count { font-weight: 500; letter-spacing: 0; } /* full --muted: 4.5:1 (an opacity made it 2.9:1) */
 .nav-group .ic { transition: transform .15s; }
 .nav-group[aria-expanded="false"] .ic { transform: rotate(-90deg); }
 .nav-item { display: flex; align-items: center; gap: 9px; padding: 6px 10px; border-radius: var(--radius-s); color: inherit; text-decoration: none; font-size: 14px; }
@@ -174,7 +174,7 @@ select { padding-right: 28px; appearance: none; background-image: linear-gradien
 .tool-head h1 { margin: 0 0 2px; font-size: 24px; letter-spacing: -.01em; }
 .tool-head p { margin: 0; color: var(--muted); }
 .tool-head-text { flex: 1; min-width: 0; }
-.private-badge { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; padding: 2px 9px 2px 7px; border-radius: 999px; font-size: 12px; font-weight: 500; color: var(--ok); background: color-mix(in srgb, var(--ok) 11%, transparent); cursor: help; }
+.private-badge { display: inline-flex; align-items: center; gap: 5px; margin-top: 6px; padding: 2px 9px 2px 7px; border-radius: 999px; font-size: 12px; font-weight: 500; color: color-mix(in srgb, var(--ok) 70%, var(--text)); background: color-mix(in srgb, var(--ok) 11%, transparent); cursor: help; } /* text mixed towards --text: 4.5:1 in both themes */
 .private-badge svg { flex: none; }
 .next-steps { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
 .next-steps .chip { cursor: pointer; font: inherit; font-size: 13px; }
@@ -279,7 +279,7 @@ button.thumb:focus-visible { box-shadow: var(--ring); }
 /* Fields line up by label and control, so a hint under one field does not push its neighbours down. A bare
    checkbox, caption or button beside fields drops to the control line: 23px is the label line plus the field gap.
    A row without labelled fields (a caption and its checkboxes, a select and a button) is centred instead. */
-.row { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: flex-start; }
+.row { display: flex; flex-wrap: wrap; gap: 18px 20px; align-items: flex-start; } /* 18px: wrapped checkboxes keep a 24px clear space (WCAG 2.5.8) */
 .row:has(> .field) > :is(.check, .field-label, button, .actions) { margin-top: 23px; }
 .row:has(> .field) > :is(.check, .field-label) { display: inline-flex; align-items: center; min-height: 38px; padding-bottom: 0; }
 .row:has(> .field) > button.small { margin-top: 27px; }

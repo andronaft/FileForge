@@ -82,7 +82,7 @@ const mdToPdfTool = {
   runLabel: "Save as PDF",
   text: SAMPLE,
   renderOptions(root, files) {
-    const editor = el("textarea", { spellcheck: "false" });
+    const editor = el("textarea", { spellcheck: "false", "aria-label": t("Markdown") });
     editor.value = this.text;
     // No allow-scripts: HTML inside a Markdown file is rendered but never executed (same-origin is kept so print() works).
     const preview = el("iframe", { class: "md-preview", title: "Preview", sandbox: "allow-same-origin allow-modals" });
