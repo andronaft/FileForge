@@ -588,7 +588,10 @@ function mount() {
     fileInput,
     el("div", { class: "dz-inner" }, [
       icon("upload", 24),
-      el("div", {}, [
+      appView ? el("div", {}, [
+        // On a phone there is nothing to drop: one clear button opens the phone's file chooser.
+        el("button", { class: "primary", type: "button", text: tool.multiple === false ? "Choose a file" : "Choose files", onclick: () => fileInput.click() }),
+      ]) : el("div", {}, [
         el("strong", { text: tool.multiple === false ? "Drop a file here" : "Drop files here" }),
         " ", t("or"), " ",
         el("button", { class: "link", type: "button", text: tool.multiple === false ? "choose a file" : "choose files", onclick: () => fileInput.click() }),
