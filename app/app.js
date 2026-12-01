@@ -35,6 +35,10 @@ for (const n of document.querySelectorAll("[data-i18n-placeholder]")) n.placehol
 for (const n of document.querySelectorAll("[aria-label]")) n.setAttribute("aria-label", t(n.getAttribute("aria-label")));
 for (const n of document.querySelectorAll("[title]")) n.title = t(n.title);
 
+// Inside the FileForge phone app (?view=app): the app draws its own header and list of tools, and saves results
+// itself. Tools too heavy for a phone are left out there.
+const appView = new URLSearchParams(location.search).get("view") === "app";
+const APP_SKIP = new Set(["remove-bg"]);
 const groups = [
   { id: "images", title: "Images", icon: "image", tools: [...imageTools.slice(0, 1), ...rembgTools, ...photoTools, ...ocrTools, ...imageTools.slice(1, 14), ...faceTools, ...imageTools.slice(14), ...gifTools, ...gifCompressTools, ...qrTools] },
   { id: "video", title: "Video & audio", icon: "video", tools: [...videoEditTools, ...videoTools, ...audioTools, ...audioEditTools] },
@@ -44,6 +48,7 @@ const groups = [
   { id: "files", title: "Files", icon: "file", tools: [...privacyTools, ...fileTools] },
   { id: "batch", title: "Batch", icon: "zap", tools: [pipelineTool] },
 ];
+if (appView) for (const g of groups) g.tools = g.tools.filter((x) => !APP_SKIP.has(x.id));
 const tools = groups.flatMap((g) => g.tools);
 for (const g of groups) for (const tool of g.tools) tool.group = g;
 pipelineTool.setTools(tools);
@@ -210,13 +215,23 @@ const APP_TIPS = {
   heic: ["Photos of a roof job? RoofCalc prices the roof from the driveway and makes the PDF quote.", "RoofCalc", "/apps/roofcalc/"],
 };
 function appTip(toolId) {
+  if (document.documentElement.dataset.app) return null;
   const tip = APP_TIPS[toolId];
   if (!tip || getLang() !== "en") return null; // the apps are in English, for US trades
   const [text, name, path] = tip;
   return el("p", { class: "app-tip" }, [text + " ", el("a", { href: siteUrl(path, toolId), target: "_blank", rel: "noopener", text: `${name} →` })]);
 }
-const sideView = new URLSearchParams(location.search).get("view") === "side";
+const sideView = new URLSearchParams(location.search).get("view") === "side" || appView;
 if (sideView) document.documentElement.dataset.view = "side";
+if (appView) {
+  document.documentElement.dataset.app = "1";
+  settings.autoDownload = false; // results wait in the list; the phone asks where to save each one
+  // The app builds its own list of tools from this (titles and descriptions in the page's language).
+  window.fileforgeCatalog = () => groups.map((g) => ({
+    id: g.id, title: t(g.title),
+    tools: g.tools.map((x) => ({ id: x.id, icon: x.icon || x.id, title: t(x.title), description: t(x.description) })),
+  }));
+}
 const viewBtn = document.getElementById("viewBtn");
 const canSide = isExtension ? !!(ext.sidePanel || ext.sidebarAction) : typeof window.open === "function";
 viewBtn.hidden = !canSide;

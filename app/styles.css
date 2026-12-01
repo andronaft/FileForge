@@ -629,3 +629,8 @@ table.meta td { padding: 3px 0; word-break: break-word; }
 
 /* Trim & convert audio (tools/audio.js) */
 .audio-wave { display: block; width: 100%; height: 120px; touch-action: none; cursor: ew-resize; background: var(--surface-2); border-radius: var(--radius-s); }
+
+/* Inside the FileForge phone app: the app shows its own header with the tool name and a back button. */
+:root[data-app] .topbar { display: none; }
+:root[data-app] { --topbar: 0px; }
+:root[data-app] .main { padding: 12px 14px 28px; }
