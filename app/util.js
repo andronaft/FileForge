@@ -48,7 +48,22 @@ export function baseName(name) {
   return i > 0 ? name.slice(0, i) : name;
 }
 
+// In the FileForge phone app the page is served by the app itself, which takes the file here and shows its own
+// Save / Send sheet. The token in the address proves the request comes from this page.
+const APP_TOKEN = (() => {
+  const params = new URLSearchParams(location.search);
+  if (params.get("view") !== "app") return null;
+  const tok = params.get("t");
+  try { if (tok) sessionStorage.setItem("fileforge.app.t", tok); return tok || sessionStorage.getItem("fileforge.app.t"); } catch (_) { return tok; }
+})();
+
 export function download(blob, name) {
+  if (APP_TOKEN) {
+    fetch(`/__save?t=${encodeURIComponent(APP_TOKEN)}&name=${encodeURIComponent(name)}`, {
+      method: "POST", body: blob, headers: { "Content-Type": blob.type || "application/octet-stream" },
+    }).catch(() => {});
+    return;
+  }
   const url = URL.createObjectURL(blob);
   const a = el("a", { href: url, download: name });
   document.body.append(a);
