@@ -18,6 +18,8 @@ jobs:
         run: |
           python3 -c "import json; json.load(open('manifest.json'))"
           for f in background.js app/*.js app/tools/*.js app/i18n/*.js; do node --check "$f"; done
+      - name: Unit tests
+        run: node --test tests/*.test.mjs
       - run: python3 scripts/package.py
       - name: The checks addons.mozilla.org runs on upload
         run: npx --yes web-ext@10 lint --source-dir dist/firefox

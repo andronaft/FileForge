@@ -404,7 +404,10 @@ export function parseTable(text) {
   }
   const lines = s.split(/\r?\n/);
   if (lines.every((l) => /^\s*\|/.test(l) || !l.trim())) {
-    const rows = lines.filter((l) => l.trim() && !/^\s*\|?\s*:?-{2,}/.test(l)).map((l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|")));
+    // The delimiter row is the second line, and every cell of it is dashes with optional colons. Testing only how a
+    // line starts dropped data rows such as "| --help | Show help |".
+    const isDelimiterRow = (l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").every((c) => /^\s*:?-+:?\s*$/.test(c));
+    const rows = lines.filter((l) => l.trim()).filter((l, i) => !(i === 1 && isDelimiterRow(l))).map((l) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|")));
     return { rows, from: "markdown" };
   }
   const delimiter = detectDelimiter(s);
