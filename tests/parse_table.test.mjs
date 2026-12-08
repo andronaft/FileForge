@@ -1,4 +1,4 @@
-// Tests for parseTable() in app/tools/data.js: node --test tests/
+// Tests for parseTable() in app/tools/data.js: node --test tests/*.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
