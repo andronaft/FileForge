@@ -49,21 +49,27 @@ export function baseName(name) {
 }
 
 // In the FileForge phone app the page is served by the app itself, which takes the file here and shows its own
-// Save / Send sheet. The token in the address proves the request comes from this page.
+// Save / Send sheet. The token in the address proves the request comes from this page. The app serves the page from
+// 127.0.0.1 only, so anywhere else (the public site opened with ?view=app&t=…) files are never sent: they download.
 const APP_TOKEN = (() => {
   const params = new URLSearchParams(location.search);
-  if (params.get("view") !== "app") return null;
+  if (params.get("view") !== "app" || location.hostname !== "127.0.0.1") return null;
   const tok = params.get("t");
   try { if (tok) sessionStorage.setItem("fileforge.app.t", tok); return tok || sessionStorage.getItem("fileforge.app.t"); } catch (_) { return tok; }
 })();
 
 export function download(blob, name) {
   if (APP_TOKEN) {
+    // If the app refuses or cannot be reached, the file still reaches the person as an ordinary download.
     fetch(`/__save?t=${encodeURIComponent(APP_TOKEN)}&name=${encodeURIComponent(name)}`, {
       method: "POST", body: blob, headers: { "Content-Type": blob.type || "application/octet-stream" },
-    }).catch(() => {});
+    }).then((r) => { if (!r.ok) browserDownload(blob, name); }, () => browserDownload(blob, name));
     return;
   }
+  browserDownload(blob, name);
+}
+
+function browserDownload(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = el("a", { href: url, download: name });
   document.body.append(a);
