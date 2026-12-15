@@ -14,7 +14,8 @@ Local-first file tools for the browser: crop, resize, rotate, compress and conve
 
 | | |
 | --- | --- |
-| **Chrome, Edge, Brave, Opera** | [Chrome Web Store](https://chromewebstore.google.com/detail/lmnnhcoblacbhagicaambfbbmbpnachn) |
+| **Chrome, Brave, Opera** | [Chrome Web Store](https://chromewebstore.google.com/detail/lmnnhcoblacbhagicaambfbbmbpnachn) |
+| **Edge** | [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/hojhdldoiddehenhdplklgagemcopbea) |
 | **Firefox** | [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/fileforge-image-pdf-file-tools/) |
 | **Any browser, no install** | [zhukovskyi.space/tools/fileforge/app](https://zhukovskyi.space/tools/fileforge/app/) — installable as an app, works offline |
 
@@ -212,7 +213,7 @@ and the author's site repo publishes that folder (`tools/sync_fileforge.py` ther
 
 See [docs/PUBLISHING.md](docs/PUBLISHING.md): a `vX.Y.Z` tag (or **Actions → release → Run workflow**)
 builds both zips, creates a [GitHub Release](https://github.com/andronaft/FileForge/releases) and submits them
-to the [Chrome Web Store](https://chromewebstore.google.com/detail/lmnnhcoblacbhagicaambfbbmbpnachn) and [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/fileforge-image-pdf-file-tools/).
+to the [Chrome Web Store](https://chromewebstore.google.com/detail/lmnnhcoblacbhagicaambfbbmbpnachn), [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/hojhdldoiddehenhdplklgagemcopbea) (manual upload for now) and [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/fileforge-image-pdf-file-tools/).
 Store listing text: [docs/store-listing.md](docs/store-listing.md); changes per version: [CHANGELOG.md](CHANGELOG.md).
 
 Why I built it: [I stopped uploading my files to random converter sites](https://zhukovskyi.space/blog/fileforge/). Made by [Andrii Zhukovskyi](https://zhukovskyi.space/).

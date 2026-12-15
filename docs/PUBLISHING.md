@@ -34,6 +34,7 @@ only forwards there ([pages workflow](../.github/workflows/pages.yml) runs `scri
 | Store | Listing | Identifier |
 | --- | --- | --- |
 | Chrome Web Store | <https://chromewebstore.google.com/detail/lmnnhcoblacbhagicaambfbbmbpnachn> | item ID `lmnnhcoblacbhagicaambfbbmbpnachn` (repository variable `CWS_EXTENSION_ID`, already set) |
+| Edge Add-ons | <https://microsoftedge.microsoft.com/addons/detail/hojhdldoiddehenhdplklgagemcopbea> | Store ID `0RDCKBJB46TV`, CRX ID `hojhdldoiddehenhdplklgagemcopbea` |
 | addons.mozilla.org | <https://addons.mozilla.org/firefox/addon/fileforge-image-pdf-file-tools/> | add-on ID `fileforge@andronaft.github.io`, slug `fileforge-image-pdf-file-tools` |
 | Web | <https://zhukovskyi.space/tools/fileforge/app/> | synced and deployed from the site repo (`tools/sync_fileforge.py`) |
 
