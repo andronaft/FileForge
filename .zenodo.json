@@ -1,0 +1,35 @@
+{
+  "title": "FileForge: local-first image, PDF and file tools for the browser",
+  "description": "<p>Crop, resize, compress and convert images (HEIC included), merge and split PDFs, Markdown to PDF, CSV and JSON tools. A Chrome and Firefox extension plus a web app; nothing is uploaded.</p><p>Project page: <a href=\"https://zhukovskyi.space/tools/fileforge/\">https://zhukovskyi.space/tools/fileforge/</a></p>",
+  "upload_type": "software",
+  "creators": [
+    {
+      "name": "Zhukovskyi, Andrii"
+    }
+  ],
+  "license": "MIT",
+  "keywords": [
+    "image-processing",
+    "image-compression",
+    "heic",
+    "pdf-tools",
+    "markdown-to-pdf",
+    "browser-extension",
+    "local-first",
+    "privacy",
+    "pwa"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://zhukovskyi.space/tools/fileforge/",
+      "relation": "isDocumentedBy",
+      "resource_type": "publication-other",
+      "scheme": "url"
+    },
+    {
+      "identifier": "https://github.com/andronaft/FileForge",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}

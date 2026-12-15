@@ -1,0 +1,15 @@
+cff-version: 1.2.0
+title: "FileForge: local-first image, PDF and file tools for the browser"
+message: "If you use this software, please cite it like this."
+type: software
+authors:
+  - given-names: Andrii
+    family-names: Zhukovskyi
+    website: "https://zhukovskyi.space/"
+abstract: "Crop, resize, compress and convert images (HEIC included), merge and split PDFs, Markdown to PDF, CSV and JSON tools. A Chrome and Firefox extension plus a web app; nothing is uploaded."
+version: 1.9.0
+date-released: 2026-11-26
+license: MIT
+url: "https://zhukovskyi.space/tools/fileforge/"
+repository-code: "https://github.com/andronaft/FileForge"
+keywords: [image-processing, image-compression, heic, pdf-tools, markdown-to-pdf, browser-extension, local-first, privacy, pwa]
