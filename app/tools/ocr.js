@@ -36,7 +36,7 @@ async function ocrEngine(codes) {
     corePath: OCR_DIR + "tesseract-core-simd-lstm.js",
     langPath: OCR_DIR,
     workerBlobURL: false, // a blob worker cannot importScripts under the extension's CSP
-    gzip: true,
+    gzip: false, // Edge Add-ons validation rejects .gz members inside the package
     cacheMethod: "none",
     errorHandler: () => {},
   });
