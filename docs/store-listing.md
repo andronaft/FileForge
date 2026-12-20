@@ -8,7 +8,7 @@ FileForge: image, PDF & file tools
 
 ## Summary (max 132 characters)
 
-85 image, PDF, video and file tools: remove background, crop, compress, convert, merge, split, QR. 100% on your device, EN/UK.
+87 image, PDF, video and file tools: remove background, crop, compress, convert, merge, split, QR. 100% on your device, EN/UK.
 
 ## Category
 
@@ -85,6 +85,7 @@ TEXT & DATA
 • URL encode, decode and parse; regex tester with live highlighting
 • Table converter: CSV, TSV, Markdown, HTML or JSON → Markdown table, CSV, HTML, JSON or SQL
 • Colour converter with tints, shades and a WCAG contrast checker
+• Encrypt any file with a password (AES-256) before you send it or put it on a cloud drive, and decrypt it again
 • Rename files in bulk with patterns, counters, dates, find & replace and Latin-only names
 • Pipeline: chain tools (resize → adjust → watermark → compress) and run them on every file at once
 • Document pack: photos, scans and PDFs as one PDF under the size limit of an upload form (1, 2, 5, 10 MB)

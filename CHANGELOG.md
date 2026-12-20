@@ -1,6 +1,24 @@
 # Changelog
 
-## 1.9.1
+## 1.10.0
+
+### Added
+
+- **Encrypt files**: put a password on any file (a contract, a scan of a passport, a database dump, a whole folder)
+  before it goes to a chat, a cloud drive or a USB stick. AES-256-GCM through the browser's own Web Crypto, the key
+  made from the password with PBKDF2-HMAC-SHA256 (600,000 rounds). The file's name is encrypted too; several files
+  can go into one encrypted archive, and the encrypted file can get a neutral name. A generator makes a strong
+  password (five groups of five characters without look-alikes such as 0/O and 1/l) and a meter says how strong a
+  typed one is. Passwords are never remembered.
+- **Decrypt files**: drop a `.ffenc` file, type the password, get the original back with its name, type and date.
+  A wrong password, a changed byte, swapped pieces or a file cut off on the way are all refused, never half-opened.
+- The `.ffenc` format is open ([docs/ENCRYPTION.md](docs/ENCRYPTION.md)) and `scripts/ffdecrypt.py` opens it
+  without FileForge or a browser (Python and the `cryptography` package), so encrypted files outlive the app.
+- After Create ZIP, a button sends the archive straight to Encrypt files. Searching "шифр", "зашифрувати" or
+  "розшифрувати" finds the tools.
+- 87 tools in total (was 85).
+
+### Security
 
 - Network locked by the browser: the extension's and the web app's pages carry a Content Security Policy that lets them connect only to FileForge's own files (`default-src 'self'; connect-src 'self' blob: data:`). Any upload attempt, by a bug or a library, is blocked by the browser itself.
 - The extension no longer asks for access to websites (the optional `<all_urls>` host permission is gone, in Chrome and Firefox). The right-click entries read the image or PDF inside the tab you clicked, through activeTab, and hand it over; when a site won't let its page read the file again, FileForge asks you to save it and drop it in.
