@@ -8,7 +8,7 @@
 [![CI](https://github.com/andronaft/FileForge/actions/workflows/ci.yml/badge.svg)](https://github.com/andronaft/FileForge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Local-first file tools for the browser: crop, resize, rotate, compress and convert images (including HEIC), merge/split/rotate PDFs, turn Markdown into PDF, convert CSV ⇄ JSON. 85 tools, everything runs on your device. Nothing is uploaded anywhere.
+Local-first file tools for the browser: crop, resize, rotate, compress and convert images (including HEIC), merge/split/rotate PDFs, turn Markdown into PDF, convert CSV ⇄ JSON. 87 tools, everything runs on your device. Nothing is uploaded anywhere.
 
 ## Install
 
@@ -29,7 +29,7 @@ Prefer it small? The ◨ button in the top bar (or right-click the toolbar icon 
 
 ## Tools
 
-85 tools, all running in the page. Drop a folder or a ZIP into any tool and the files inside go straight in. Open the app and press **⌘K / Ctrl+K** to search them.
+87 tools, all running in the page. Drop a folder or a ZIP into any tool and the files inside go straight in. Open the app and press **⌘K / Ctrl+K** to search them.
 
 | Group | Tool | What it does |
 | --- | --- | --- |
@@ -114,6 +114,8 @@ Prefer it small? The ◨ button in the top bar (or right-click the toolbar icon 
 | Text & data | Regex tester | Live highlighted matches, groups, replacement preview |
 | Text & data | Colour converter & contrast | HEX / RGB / HSL / HSV, tints, shades, complement, CSS variables, WCAG contrast with AA / AAA verdicts |
 | Files | Privacy check | What a file gives away before you send it: photo location and hidden thumbnail, PDF author and history, Word comments and tracked changes, hidden Excel sheets; one button makes cleaned copies |
+| Files | Encrypt files | A password on any file before it goes to a chat, a cloud drive or a USB stick: AES-256-GCM, the name hidden inside too, several files as one archive, a strong-password generator ([format](docs/ENCRYPTION.md)) |
+| Files | Decrypt files | Opens a `.ffenc` file with its password: the original name, type and date come back. Also without FileForge: [`scripts/ffdecrypt.py`](scripts/ffdecrypt.py) |
 | Files | Rename files | Batch rename with {name} {n} {date} {time} {ext} patterns, find & replace (regex), case, Latin-only transliteration |
 | Files | Create ZIP | Pack files or a whole folder into one archive, three compression levels |
 | Files | Extract ZIP | Lists what is inside, extracts everything or names that match, results go straight into other tools |
@@ -165,6 +167,7 @@ app/tools/markdown.js Markdown → PDF / HTML using marked
 app/tools/data.js    CSV ⇄ JSON, table converter, JSON format, Base64
 app/tools/text.js    Diff, checksums, word count & case, JWT, URL, regex, colour
 app/tools/files.js   Rename files, create and extract ZIP
+app/tools/crypt.js   Encrypt and decrypt files (.ffenc: Web Crypto AES-256-GCM, PBKDF2), docs/ENCRYPTION.md
 app/tools/office.js  Word (.docx, mammoth) and Excel / ODS (SheetJS), loaded on first use
 app/tools/video.js   Video to GIF (gifenc) and video to images, through the browser's own decoder
 app/tools/videoedit.js Compress, convert, trim and edit video (Mediabunny + WebCodecs), loaded on first use
@@ -195,6 +198,7 @@ No build step, no framework, no dependencies to install.
 
 - Everything runs in browser memory. Very large files (hundreds of MB) may be slow or fail.
 - "Compress PDF" keeps text as text in Smart mode and shrinks only JPEG pictures in RGB or grey; CMYK pictures are left as they are. With a size limit it turns pages into pictures only when nothing else fits.
+- "Encrypt files" is only as strong as the password: use the generator or a long phrase. A forgotten password cannot be recovered.
 - "Privacy check" reports what it knows how to find; it does not certify a file as clean. Comments, tracked changes and hidden sheets in Office files are reported, not removed.
 - Word to PDF keeps the content and structure (headings, lists, tables, pictures, links), not the exact page layout, columns or fonts; old binary `.doc` files are not read. PDF to Word reads the text layer (run OCR on scans first) and rebuilds paragraphs and headings, not the exact layout; tables come out as tab-separated lines.
 - Video tools use the browser's own decoder: MP4 (H.264) and WebM work everywhere, iPhone HEVC `.mov` only where the browser plays it. A GIF is limited to 600 frames.

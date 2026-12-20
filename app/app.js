@@ -26,6 +26,7 @@ import { dataTools } from "./tools/data.js";
 import { textTools } from "./tools/text.js";
 import { pipelineTool } from "./tools/pipeline.js";
 import { fileTools, decodeZipName } from "./tools/files.js";
+import { cryptTools } from "./tools/crypt.js";
 import { thumbnail, preview } from "./thumbs.js";
 import { isHeic, toBrowserImage } from "./heic.js";
 
@@ -45,7 +46,7 @@ const groups = [
   { id: "pdf", title: "PDF", icon: "pdf", tools: [...pdfTools.slice(0, 1), ...packTools, ...pdfTools.slice(1), ...pdfEditTools, ...pdfConvertTools, ...pdfMoreTools] },
   { id: "office", title: "Word & Excel", icon: "office", tools: officeTools },
   { id: "text", title: "Text & data", icon: "text", tools: [...markdownTools, ...dataTools, ...textTools] },
-  { id: "files", title: "Files", icon: "file", tools: [...privacyTools, ...fileTools] },
+  { id: "files", title: "Files", icon: "file", tools: [...privacyTools, ...cryptTools, ...fileTools] },
   { id: "batch", title: "Batch", icon: "zap", tools: [pipelineTool] },
 ];
 if (appView) for (const g of groups) g.tools = g.tools.filter((x) => !APP_SKIP.has(x.id));
@@ -492,6 +493,7 @@ const NEXT_STEPS = {
   "audio-edit": ["zip-create"],
   "gif-compress": ["zip-create"],
   "pdf-to-word": ["zip-create"],
+  "zip-create": ["encrypt"],
 };
 
 function toolCard(tool) {
@@ -1189,6 +1191,7 @@ async function run() {
 
 export function toolFor(file) {
   const ty = file.type;
+  if (/\.ffenc$/i.test(file.name)) return "decrypt";
   if (ty === "application/pdf") return "pdf-split";
   if (ty === "image/heic" || ty === "image/heif") return "heic";
   if (ty.startsWith("video/")) return "video-compress";
