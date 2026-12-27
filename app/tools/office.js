@@ -217,6 +217,14 @@ export function isoDates(XLSX, wb) {
   return wb;
 }
 
+/** What Excel hides on a sheet that is saved here in full, in words, or "". */
+function hiddenNote(XLSX, wb, name) {
+  const ws = wb.Sheets[name], end = ws?.["!ref"] ? XLSX.utils.decode_range(ws["!ref"]).e : { r: -1, c: -1 };
+  const any = (list, last) => Object.entries(list || []).some(([i, x]) => i <= last && x?.hidden);
+  if (wb.Workbook?.Sheets?.[wb.SheetNames.indexOf(name)]?.Hidden) return t("this sheet is hidden in Excel");
+  return any(ws?.["!rows"], end.r) || any(ws?.["!cols"], end.c) ? t("with rows or columns that are hidden in Excel") : "";
+}
+
 /** A sheet as rows of strings, using the cell text Excel shows (numbers formatted; dates as ISO, see isoDates). */
 function sheetRows(XLSX, ws) {
   const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "", blankrows: false });
@@ -245,7 +253,7 @@ const excelReadTool = {
     this.ready = (async () => {
       const XLSX = await loadScript("xlsx.full.min.js", "XLSX");
       const books = [];
-      for (const f of files) books.push({ file: f, wb: isoDates(XLSX, XLSX.read(await f.arrayBuffer(), { type: "array", dense: true, cellNF: true })) });
+      for (const f of files) books.push({ file: f, wb: isoDates(XLSX, XLSX.read(await f.arrayBuffer(), { type: "array", dense: true, cellNF: true, cellStyles: true })) }); // cellStyles: which rows and columns are hidden
       return { XLSX, books };
     })();
     this.ready.then(({ XLSX, books }) => {
@@ -254,7 +262,7 @@ const excelReadTool = {
       const show = () => {
         const b = books[0], name = which.value === "all" ? b.wb.SheetNames[0] : which.value;
         const rows = sheetRows(XLSX, b.wb.Sheets[name]);
-        info.textContent = `${books.length > 1 ? plural(books.length, "file") + " · " : ""}${plural(books.reduce((s, x) => s + x.wb.SheetNames.length, 0), "sheet")} · ${t("preview of {name}", { name })}: ${plural(rows.length, "row")}`;
+        info.textContent = `${books.length > 1 ? plural(books.length, "file") + " · " : ""}${plural(books.reduce((s, x) => s + x.wb.SheetNames.length, 0), "sheet")} · ${t("preview of {name}", { name })}: ${[plural(rows.length, "row"), hiddenNote(XLSX, b.wb, name)].filter(Boolean).join(", ")}`;
         table.replaceChildren(...rows.slice(0, 40).map((r) => el("tr", {}, r.slice(0, 12).map((c, i) => el(i === 0 ? "th" : "td", { text: c.length > 60 ? c.slice(0, 60) + "…" : c })))));
       };
       which.addEventListener("change", show);
@@ -273,7 +281,7 @@ const excelReadTool = {
         if (!rows.length) continue;
         const text = convertTable(rows, o.to.value, o.header.input.checked, name.replace(/[^\p{L}\p{N}_]+/gu, "_") || "data"); // \W would turn "Аркуш1" into "_1"
         const stem = wb.SheetNames.length > 1 ? `${baseName(file.name)}-${name.replace(/[\\/:*?"<>|]+/g, "-")}` : baseName(file.name);
-        out.push({ name: `${stem}.${ext}`, blob: new Blob([text], { type: mime }), note: `${plural(rows.length, "row")} × ${rows[0].length}` });
+        out.push({ name: `${stem}.${ext}`, blob: new Blob([text], { type: mime }), note: [`${plural(rows.length, "row")} × ${rows[0].length}`, hiddenNote(XLSX, wb, name)].filter(Boolean).join(" · ") });
       }
     }
     if (!out.length) throw new Error("These sheets are empty");

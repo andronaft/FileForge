@@ -437,6 +437,8 @@ async function inspectOoxml(zip) {
     if (folder.length) out.push(F("high", "xlsx:path", "Folder on the author's computer", folder.join(", "), { why: PATH_WHY }));
     const hidden = all(book, "sheet").filter((e) => /hidden/i.test(e.getAttribute("state") || "")).map((e) => (e.getAttribute("state") === "veryHidden" ? t("{name} (very hidden)", { name: e.getAttribute("name") }) : e.getAttribute("name")));
     if (hidden.length) out.push(F("high", "xlsx:hidden", "Hidden sheets", hidden.join(", "), MANUAL));
+    const veiled = (await parts(/^xl\/worksheets\/[^/]+\.xml$/)).map(hiddenCells), rowCount = veiled.reduce((n, x) => n + x.rows, 0), letters = uniq(veiled.flatMap((x) => x.columns));
+    if (rowCount + letters.length) out.push(F("high", "xlsx:rows", "Hidden rows and columns", [rowCount ? plural(rowCount, "row") : "", letters.length ? t("columns {list}", { list: letters.join(", ") }) : ""].filter(Boolean).join("; "), { ...MANUAL, why: "Anyone can show them again, and a CSV file has them in full." }));
     const links = (await parts(/^xl\/externalLinks\/_rels\/[^/]+\.rels$/)).flatMap((x) => tags(x, "Relationship").map((a) => a("Target")));
     if (links.length) out.push(F("high", "xlsx:links", "Links to other files", uniq(links).join(", "), MANUAL));
     // '[Budget.xlsx]Sheet1'!A1 or [1]Sheet1!A1 point outside the workbook; Table1[Column] does not.
@@ -455,6 +457,23 @@ async function inspectOoxml(zip) {
     if (count || who) out.push(F("high", "pptx:comments", "Comments", count ? counted(count, "comment", who) : who, MANUAL));
   }
   return { kind, findings: out };
+}
+
+/** Rows and columns of a worksheet that are hidden and hold something: { rows: number, columns: [letters] }. */
+function hiddenCells(sheet) {
+  const HIDDEN = /\shidden="(?:1|true)"/, number = (letters) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+  const attr = (tag, name) => Number(new RegExp(`\\s${name}="(\\d+)"`).exec(tag)?.[1]);
+  const ranges = [...sheet.slice(0, sheet.indexOf("sheetData")).matchAll(/<(?:\w+:)?col\s[^>]*>/g)].filter(([x]) => HIDDEN.test(x)).map(([x]) => [attr(x, "min"), attr(x, "max")]);
+  let rows = 0;
+  const columns = new Set();
+  // A tag that closes itself is an empty row or cell. The sheet can be long, so this is one pass over its tags.
+  for (const [x, , kind] of sheet.matchAll(/<(\w+:)?(row|c)(?=[\s>])[^>]*[^/]>/g)) {
+    if (kind === "row") { if (HIDDEN.test(x)) rows++; continue; }
+    if (!ranges.length) continue;
+    const letters = /\sr="([A-Z]+)\d+"/.exec(x)?.[1], n = letters && number(letters);
+    if (n && !columns.has(letters) && ranges.some(([a, b]) => n >= a && n <= b)) columns.add(letters);
+  }
+  return { rows, columns: [...columns] };
 }
 
 /** Empties the property parts in place. Comments, tracked changes and hidden parts are document content and stay. */
@@ -581,7 +600,7 @@ const CHECKED = {
   video: "Location, date, camera, software, title and author in the notes of an MP4, MOV or 3GP file; times in its headers; XMP and Content Credentials; old notes in empty space; tracks with sensor data or text; data that cameras add after the video.",
   pdf: "Document properties and XMP, comments and highlights with their authors, filled form fields, attached files, scripts, hidden layers, cropped pages, pictures left from deleted pages, data inside photos, page thumbnails, earlier versions left by repeated saving.",
   docx: "Document properties (author, company, template, dates, editing time), custom properties, the preview picture, comments, tracked changes, hidden text, the list of people, the path of the template, cropped pictures, data inside photos.",
-  xlsx: "Document properties, custom properties, the preview picture, hidden and very hidden sheets, comments, links to other files, the folder on the author's computer, cropped pictures, data inside photos.",
+  xlsx: "Document properties, custom properties, the preview picture, hidden and very hidden sheets, hidden rows and columns, comments, links to other files, the folder on the author's computer, cropped pictures, data inside photos.",
   pptx: "Document properties, custom properties, the preview picture, speaker notes, hidden slides, comments, cropped pictures, data inside photos.",
 };
 const SEV_TITLE = { high: "Points to a person or a place, or is content the reader is not meant to see", medium: "Points to a device, a program or the history of the file", info: "For information" };
@@ -705,3 +724,4 @@ const leakCheckTool = {
 };
 
 export const privacyTools = [leakCheckTool];
+export { hiddenCells };
