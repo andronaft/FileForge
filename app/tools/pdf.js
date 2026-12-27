@@ -235,23 +235,43 @@ function dropOrphans(doc) {
   return n;
 }
 
+/** The text of a content stream (its operators), or null when it cannot be read. */
+function contentText(stream) {
+  try {
+    const bytes = stream instanceof PDFLib.PDFRawStream ? (stream.contents.length ? PDFLib.decodePDFRawStream(stream).decode() : stream.contents) : stream.getUnencodedContents?.() ?? stream.getContents();
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
+    return text;
+  } catch (_) { return null; }
+}
+
+/** Page objects that are in the file but not in the page tree: what is left of a page deleted by another program. */
+function lostPages(doc) {
+  const live = new Set();
+  doc.catalog.Pages().traverse((node) => { live.add(node); });
+  return doc.context.enumerateIndirectObjects().map(([, o]) => o).filter((o) => o instanceof PDFDict && o.get(N("Type")) === N("Page") && !live.has(o));
+}
+
 /**
- * Pictures and drawn blocks that are in the file but on no page, as after a page was deleted by a program that leaves its
- * pictures in the common list. Returns { pictures, blocks }. Changes `doc`: give it a copy that is not needed later.
+ * Pictures and blocks (drawn blocks, text of a page) that are in the file but on no page, as after a page was deleted by
+ * a program that leaves its content in place. Returns { pictures, blocks }. Changes `doc`: give it a copy that is not
+ * needed later.
  */
 function unusedContent(doc) {
-  const ctx = doc.context, found = new Map(), masks = new Set();
+  const ctx = doc.context, found = new Map(), masks = new Set(), Image = N("Image"), Form = N("Form");
   for (const [ref, obj] of ctx.enumerateIndirectObjects()) {
     if (!(obj instanceof PDFStream)) continue;
     const kind = obj.dict.get(N("Subtype"));
-    if (kind === N("Image") || kind === N("Form")) found.set(ref, kind);
+    if (kind === Image || kind === Form || (!kind && !obj.dict.has(N("Type")))) found.set(ref, { kind, obj });
     for (const k of ["SMask", "Mask"]) { const m = obj.dict.get(N(k)); if (m instanceof PDFRef) masks.add(m.tag); }
   }
   if (!found.size) return { pictures: 0, blocks: 0 };
+  for (const node of lostPages(doc)) gutPage(node); // a bookmark or a link may still lead there
   tightenResources(doc);
   dropOrphans(doc);
-  const count = (kind) => [...found].filter(([ref, k]) => k === N(kind) && !masks.has(ref.tag) && !ctx.lookup(ref)).length;
-  return { pictures: count("Image"), blocks: count("Form") };
+  const left = [...found].filter(([ref]) => !masks.has(ref.tag) && !ctx.lookup(ref)).map(([, x]) => x);
+  const writes = (stream) => { const text = contentText(stream) || ""; return /(^|\s)BT\s/.test(text) && /[\])>]\s*T[jJ]\b/.test(text); };
+  return { pictures: left.filter((x) => x.kind === Image).length, blocks: left.filter((x) => x.kind === Form || (!x.kind && writes(x.obj))).length };
 }
 
 /** Removes form fields whose every widget sat on a deleted page (`gone` holds the tags of those pages' annotations). */
@@ -320,9 +340,18 @@ function sweepPdf(doc) {
 // A page can be turned (/Rotate) and cropped (CropBox), and its box need not start at 0,0. Tools that place something
 // "bottom right" or cut "the top margin" mean the page as the reader sees it, so they work through this view.
 
+/** The part of the page a viewer shows: CropBox within MediaBox. Either can be written with its corners swapped. */
+function visibleBox(page) {
+  const sides = ({ x, y, width, height }) => [Math.min(x, x + width), Math.min(y, y + height), Math.max(x, x + width), Math.max(y, y + height)];
+  const m = sides(page.getMediaBox()), c = sides(page.getCropBox());
+  const v = [Math.max(m[0], c[0]), Math.max(m[1], c[1]), Math.min(m[2], c[2]), Math.min(m[3], c[3])];
+  const [x0, y0, x1, y1] = v[2] > v[0] && v[3] > v[1] ? v : m;
+  return { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+}
+
 /** Visible size of a page, its rotation, and at(x, y): a point of the view (origin bottom-left, y up) in page coordinates. */
 function pageView(page) {
-  const b = page.getCropBox(), r = ((page.getRotation().angle % 360) + 360) % 360;
+  const b = visibleBox(page), r = ((page.getRotation().angle % 360) + 360) % 360;
   const turned = r === 90 || r === 270;
   return {
     width: turned ? b.height : b.width, height: turned ? b.width : b.height, angle: r, box: b,
@@ -1601,14 +1630,49 @@ const pdfToTextTool = {
 const MM = 72 / 25.4;
 
 /**
+ * `picked` (page indices) plus every page that draws from the same content as one of them: a page listed twice, or a
+ * scanned spread shown as two pages, each cropped to its half. Copied as it is, such a page would carry the other's text.
+ */
+function withTwins(doc, picked) {
+  const all = new Set(picked), pages = doc.getPages(), ctx = doc.context;
+  const plain = new Map(); // streams with nothing but "q", "Q" and a matrix are often shared and show nothing
+  const shows = (s) => { if (!plain.has(s)) { const text = contentText(s); plain.set(s, text != null && /^[\s\d.+-]*(?:(?:q|Q|cm)[\s\d.+-]*)*$/.test(text)); } return !plain.get(s); };
+  const drawn = pages.map(({ node }) => { const c = ctx.lookup(node.get(N("Contents"))); return new Set([node, ...(c instanceof PDFArray ? c.asArray().map((x) => ctx.lookup(x)) : [c]).filter((x) => x instanceof PDFStream)]); });
+  const used = new Set();
+  const take = (i) => { for (const x of drawn[i]) used.add(x); };
+  for (const i of all) take(i);
+  for (let grew = true; grew;) {
+    grew = false;
+    drawn.forEach((parts, i) => { if (!all.has(i) && [...parts].some((x) => used.has(x) && (!(x instanceof PDFStream) || shows(x)))) { all.add(i); take(i); grew = true; } });
+  }
+  return all;
+}
+
+/**
+ * The file to render so that the pages come out as on the screen. Pages are drawn the way they print (see renderPages),
+ * and a stamp or a comment without the Print flag would be missing: here it gets the flag. `doc` is `file`, loaded.
+ */
+async function asSeen(file, doc, indices) {
+  const HIDDEN = 2, PRINT = 4, NO_VIEW = 32;
+  let changed = false;
+  for (const i of indices) for (const [, a] of annotsOf(doc.getPage(i))) {
+    const flags = doc.context.lookup(a.get(N("F")))?.asNumber?.() ?? 0;
+    if (flags & (HIDDEN | PRINT | NO_VIEW) || [N("Link"), N("Popup")].includes(a.get(N("Subtype")))) continue;
+    a.set(N("F"), doc.context.obj(flags | PRINT)); changed = true;
+  }
+  return changed ? new File([await doc.save({ updateFieldAppearances: false })], file.name, { type: "application/pdf" }) : file;
+}
+
+/**
  * Rebuild the pages picked by `marked(index)` as pictures of what is seen on them and copy the rest untouched, so that
  * nothing else those pages held (covered text, a cut-off margin, form fields) is in the new document.
  * `paint(g, index, scale)` draws on a picture before it is stored; `stuck` is the error for a file whose untouched
  * pages can't be separated from the rebuilt ones.
  */
 async function pagesToPictures(file, marked, { dpi = 200, paint, progress, stuck }) {
-  const src = await loadPdf(file);
-  const doc = await pdfjsOpen(new Uint8Array(await file.arrayBuffer()));
+  const src = await loadPdf(file), total = src.getPageCount();
+  const redo = withTwins(src, new Set(Array.from({ length: total }, (_, i) => i).filter(marked)));
+  const doc = await pdfjsOpen(new Uint8Array(await (await asSeen(file, src, redo)).arrayBuffer()));
   const out = await PDFDocument.create();
   const scale = dpi / 72;
   let rebuilt = 0;
@@ -1616,9 +1680,9 @@ async function pagesToPictures(file, marked, { dpi = 200, paint, progress, stuck
     // Pages that get rebuilt as pictures are emptied in the source first: a link or a form field on an untouched
     // page would otherwise carry their original text into the output. Untouched pages are copied in one go, so
     // fonts and pictures they share are stored once.
-    const total = src.getPageCount(), kept = [], hidden = [];
-    for (let i = 0; i < total; i++) { if (marked(i)) hidden.push(...annotsOf(src.getPage(i)).map(([, d]) => d)); else kept.push(i); }
-    for (let i = 0; i < total; i++) if (marked(i)) gutPage(src.getPage(i).node);
+    const kept = [], hidden = [];
+    for (let i = 0; i < total; i++) { if (redo.has(i)) hidden.push(...annotsOf(src.getPage(i)).map(([, d]) => d)); else kept.push(i); }
+    for (const i of redo) gutPage(src.getPage(i).node);
     const stays = annotsShown(src, kept);
     emptyAnnots(src.context, hidden.filter((d) => !stays.has(d)));
     // Pages often share one list of pictures and text blocks: what only a rebuilt page shows must not come along.
@@ -1666,7 +1730,7 @@ const cropPdfTool = {
     which.addEventListener("change", () => { rangesField.hidden = picker.hidden = which.value !== "ranges"; });
     const forGood = checkbox("Remove the cut-off part for good (cropped pages become pictures)", false);
     const stays = el("div", { class: "stat", text: "The cut-off part stays in the file, and anyone can bring it back. Tick the box above before you share the file with someone who shouldn't see it." });
-    const gone = el("div", { class: "stat", hidden: true, text: "Cropped pages are saved as pictures of what is left, so their text can't be selected or searched any more." });
+    const gone = el("div", { class: "stat", hidden: true, text: "Cropped pages are saved as pictures of what is left, so their text can't be selected or searched any more. Bookmarks and fillable fields of the document are not kept." });
     forGood.input.addEventListener("change", () => { stays.hidden = forGood.input.checked; gone.hidden = !stays.hidden; });
     root.append(el("div", { class: "row" }, [field("Mode", mode), field("Apply to", which), rangesField]), autoRow, manualRow,
       forGood.label, stays, gone, picker);
@@ -1693,7 +1757,7 @@ const cropPdfTool = {
       } else {
         const boxes = new Map();
         const scale = 0.5;
-        await renderPages(file, scale, indices, async (canvas, n, wPt, hPt) => { boxes.set(n - 1, { box: inkBoxOf(canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height), wPt, hPt, cw: canvas.width, ch: canvas.height }); }, null);
+        await renderPages(o.forGood.input.checked ? await asSeen(file, await loadPdf(file), indices) : file, scale, indices, async (canvas, n, wPt, hPt) => { boxes.set(n - 1, { box: inkBoxOf(canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height), wPt, hPt, cw: canvas.width, ch: canvas.height }); }, null);
         const padPt = Number(o.pad.value) * MM;
         for (const i of indices) {
           const info = boxes.get(i);
@@ -1709,10 +1773,13 @@ const cropPdfTool = {
         }
       }
       let done = doc, note = t("{n} of {total} pages cropped", { n: cropped.size, total });
-      if (o.forGood.input.checked && cropped.size) {
+      if (o.forGood.input.checked && indices.length) {
         const hidden = new File([await doc.save()], file.name, { type: "application/pdf" });
-        ({ doc: done } = await pagesToPictures(hidden, (i) => cropped.has(i), { progress, stuck: "This PDF is built in a way that could leave the cut-off part inside. Choose “All pages” and try again" }));
+        // pages that look blank are rebuilt too: they may hold white text or something outside an older crop
+        const asked = new Set(indices), made = await pagesToPictures(hidden, (i) => asked.has(i), { progress, stuck: "This PDF is built in a way that could leave the cut-off part inside. Choose “All pages” and try again" });
+        done = made.doc;
         note += ` · ${t("the cut-off part is gone for good")}`;
+        if (made.rebuilt !== cropped.size) note += ` · ${t("{pages} rebuilt as images", { pages: plural(made.rebuilt, "page") })}`;
       }
       out.push({ name: `${baseName(file.name)}-cropped.pdf`, blob: pdfBlob(await done.save()), note });
     }
@@ -2354,4 +2421,4 @@ const signTool = {
 export const pdfTools = [mergeTool, splitTool, signTool, reorderTool, rotatePdfTool, deletePagesTool, cropPdfTool, nupTool, bookletTool, pageNumbersTool, watermarkPdfTool, stampTool, formTool, compressPdfTool, pdfMetadataTool, imagesToPdfTool, pdfToImagesTool, extractImagesTool, pdfToTextTool];
 
 // Shared with the PDF tools in pdf-more.js (passwords, repair, redact, compare).
-export { shrinkFonts, pdfjsLib, pdfjsOpen, openDoc, closeDocs, renderThumb, renderPages, loadPdf, pdfBlob, fontFor, unusedContent, gutPage, annotsOf, emptyAnnots, tightenResources, annotsShown, sweepPdf, stripMetadata, pagesToPictures, jpegInside, infoRows, pageView, embedPicture, fitPdf, rasterisePdf, toBlob as canvasBlob };
+export { shrinkFonts, pdfjsLib, pdfjsOpen, openDoc, closeDocs, renderThumb, renderPages, loadPdf, pdfBlob, fontFor, unusedContent, gutPage, annotsOf, emptyAnnots, tightenResources, annotsShown, sweepPdf, stripMetadata, pagesToPictures, withTwins, jpegInside, infoRows, pageView, embedPicture, fitPdf, rasterisePdf, toBlob as canvasBlob };

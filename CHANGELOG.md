@@ -12,7 +12,7 @@
   repeating headers are counted once, and words cut by a hyphen are put together. The report is a plain text file with
   `[-removed-]` and `{+added+}` words.
 - **Privacy check** finds pictures and text that are in a PDF but on none of its pages. They often stay after a page was
-  deleted in another program. The clean copy does not have them. In Word, Excel and PowerPoint files it also tells you
+  deleted or changed in another program. The clean copy does not have them. In Word, Excel and PowerPoint files it also tells you
   about cropped pictures: the cut-off part stays in the file until you delete it in Office.
 - **Crop PDF** can remove the cut-off part for good. Without the new box it is only hidden, as in most programs, and
   anyone can bring it back. With it, cropped pages are saved as pictures of what is left.
@@ -26,6 +26,8 @@
   spaced-out letters are found, and form fields, comments and links are searched too.
 - **Delete pages** also takes out bookmarks that lead to the deleted pages, their descriptions for screen readers and the
   second copy of form values (XFA).
+- **Redact PDF**: when two pages draw the same content (a scanned spread cut into two pages), the second page is rebuilt
+  too. Before, it carried the covered text of the first. Stamps and comments that are not set to print stay visible.
 - **Crop PDF**, automatic mode, no longer cuts into pale areas such as a light grey card or table on white paper.
 - **Redact image** and **Blur faces**, pixelation: on a transparent picture the original stayed readable under the squares.
 - **Blur faces** keeps the boxes you drew when you add another photo or change the sensitivity.

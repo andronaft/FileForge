@@ -328,7 +328,7 @@ async function inspectPdfRest(bytes, doc) {
   } catch (_) { return []; } // a file this unusual is still checked for everything else
   const what = [rest.pictures && plural(rest.pictures, "picture"), rest.blocks && plural(rest.blocks, "block")].filter(Boolean);
   return what.length ? [F("high", "pdf:unused", "Pictures and text that no page shows", what.join(", "), {
-    why: "This often stays when a page was deleted in another program. Nobody sees it on the pages, but it can be taken out of the file. The clean copy does not have it.",
+    why: "This often stays when a page was deleted or changed in another program. Nobody sees it on the pages, but it can be taken out of the file. The clean copy does not have it.",
   })] : [];
 }
 
