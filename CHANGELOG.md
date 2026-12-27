@@ -5,7 +5,7 @@
 ### Added
 
 - **Compress image**: a PNG can stay a PNG and still get smaller, with at most 256 colours chosen for the picture. A
-  screenshot loses a bit over half of its size, a logo up to three quarters. Transparent areas stay transparent, and a
+  screenshot loses about 60% of its size, a logo close to 80%. Transparent areas stay transparent, and a
   picture that has 256 colours or fewer keeps every one of them exactly.
 
 ### Fixed

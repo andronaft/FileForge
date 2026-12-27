@@ -127,7 +127,7 @@ export function mapColours(px, width, height, colours, spreadErrors = true) {
       if (!spreadErrors) continue;
       for (let c = 0; c < 4; c++) {
         // A little less than the whole error, and never a big one: that would leave specks beside sharp edges.
-        let err = ((c === 0 ? r : c === 1 ? g : c === 2 ? b : a) - pal[j * 4 + c]) * 0.85;
+        let err = ((c === 0 ? r : c === 1 ? g : c === 2 ? b : a) - pal[j * 4 + c]) * 0.6;
         if (err > 24) err = 24; else if (err < -24) err = -24;
         if (!err) continue;
         now[e + 4 * step + c] += err * 7 / 16;
@@ -179,8 +179,30 @@ export async function writePng(index, width, height, colours) {
   ], { type: "image/png" });
 }
 
+/**
+ * Would plain nearest colours show as steps in a smooth area? Compares the average colour of 8 × 8 squares before and
+ * after; returns the share of squares that moved by more than two levels of 255.
+ */
+export function stepsShown(px, index, width, height, colours) {
+  let moved = 0, all = 0;
+  for (let y = 0; y + 8 <= height; y += 8) for (let x = 0; x + 8 <= width; x += 8) {
+    let r = 0, g = 0, b = 0;
+    for (let v = 0; v < 8; v++) for (let at = (y + v) * width + x, end = at + 8; at < end; at++) {
+      const c = colours[index[at]], o = px[4 * at + 3] / 255, q = c[3] / 255;
+      r += px[4 * at] * o - c[0] * q; g += px[4 * at + 1] * o - c[1] * q; b += px[4 * at + 2] * o - c[2] * q;
+    }
+    all++;
+    if (Math.max(Math.abs(r), Math.abs(g), Math.abs(b)) > 128) moved++;
+  }
+  return all ? moved / all : 0;
+}
+
 /** RGBA dots → a PNG with at most `max` colours. Returns { blob, colours, exact }: exact when no colour was changed. */
 export async function smallPng(px, width, height, max = 256) {
   const exact = exactColours(px, max), colours = exact || chooseColours(px, max);
-  return { blob: await writePng(mapColours(px, width, height, colours, !exact), width, height, colours), colours: colours.length, exact: !!exact };
+  // Spreading the errors costs bytes, so it is used only for pictures that need it.
+  let index = mapColours(px, width, height, colours, false);
+  const steps = exact ? 0 : stepsShown(px, index, width, height, colours);
+  if (steps > 0.02) index = mapColours(px, width, height, colours, true);
+  return { blob: await writePng(index, width, height, colours), colours: colours.length, exact: !!exact, steps };
 }

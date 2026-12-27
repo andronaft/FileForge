@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { inflateSync } from "node:zlib";
-import { exactColours, chooseColours, smallPng } from "../app/png-colours.js";
+import { exactColours, chooseColours, mapColours, stepsShown, smallPng } from "../app/png-colours.js";
 
 /** A small reader for palette PNGs, written from the specification. */
 async function read(blob) {
@@ -60,4 +60,13 @@ test("see-through stays see-through and solid stays solid", async () => {
 test("fewer colours when asked", () => {
   const px = Uint8Array.from({ length: 4 * 5000 }, (_, i) => (i % 4 === 3 ? 255 : (i * 37 + (i >> 5)) & 255));
   for (const max of [2, 16, 64]) assert.ok(chooseColours(px, max).length <= max);
+});
+
+test("a smooth change over many colours is found, and spreading the errors helps", () => {
+  const w = 256, h = 256, px = new Uint8Array(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) px.set([x, y, 255 - ((x + y) >> 1), 255], 4 * (y * w + x));
+  const colours = chooseColours(px, 64), plain = stepsShown(px, mapColours(px, w, h, colours, false), w, h, colours);
+  const spread = stepsShown(px, mapColours(px, w, h, colours, true), w, h, colours);
+  assert.ok(plain > 0.5, `plain ${plain}`);
+  assert.ok(spread < plain, `spread ${spread}, plain ${plain}`);
 });
