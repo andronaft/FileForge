@@ -180,7 +180,8 @@ app/tools/faces.js, app/faces-worker.js  Blur faces: YuNet (vendor/faces) on ONN
 app/tools/pdf-edit.js Edit PDF text (pdf.js text layer, pdf-lib)
 app/tools/pdf-convert.js PDF to Word (.docx written with JSZip) and PDF to Excel (SheetJS)
 app/tools/audio.js   Trim & convert audio: Web Audio, lamejs, Mediabunny for M4A and Opus
-app/tools/privacy.js Privacy check: what images, PDFs and Office files give away, and cleaned copies
+app/tools/privacy.js Privacy check: what images, videos, PDFs and Office files give away, and cleaned copies
+app/box-notes.js     Notes in MP4, MOV, 3GP, HEIC and AVIF files: reading and overwriting them in place
 app/insights.js      A look inside dropped files: the facts behind the suggestions on the home page
 app/tools/ocr.js     Image / scanned PDF to text and searchable PDF (Tesseract)
 app/tools/pdf-more.js Protect, unlock, repair (qpdf), redact and compare PDFs

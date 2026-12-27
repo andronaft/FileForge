@@ -2,6 +2,7 @@
 // parts), and cleaned copies. The report never says "clean": it lists what was looked for and what was found.
 import { el, checkbox, formatBytes, baseName, plural, t } from "../util.js";
 import { exifRows, cleanImage } from "./metadata.js";
+import { boxKind, readVideo, readHeic, patched } from "../box-notes.js";
 import { loadPdf, stripMetadata, sweepPdf, unusedContent, infoRows, jpegInside } from "./pdf.js";
 
 // ---- pure:start ---- Everything down to pure:end works on bytes and parsed packages, and is tested in node.
@@ -493,10 +494,49 @@ async function cleanOoxml(zip) {
   }
 }
 
+// ---------- videos and HEIC ----------
+
+/** Findings and patches (what to overwrite) for a video or a HEIC picture, read from the file without loading all of it. */
+async function inspectBoxes(kind, blob) {
+  if (kind === "heic") {
+    const x = await readHeic(blob), out = [];
+    if (x.exif) {
+      const tiff = x.exif.slice(0, 65000), head = new Uint8Array(12), n = tiff.length + 8;
+      head.set([0xff, 0xd8, 0xff, 0xe1, n >> 8, n & 255, 0x45, 0x78, 0x69, 0x66]); // the EXIF reader expects a JPEG
+      const jpeg = new Uint8Array(12 + tiff.length);
+      jpeg.set(head); jpeg.set(tiff, 12);
+      out.push(...exifFindings(jpeg, tiff, null, false));
+    }
+    if (x.xmp) out.push(...xmpFindings(x.xmp));
+    if (x.elsewhere) out.push(F("medium", "heic:elsewhere", "EXIF or XMP", t("present, but this tool cannot reach it"), { ...MANUAL, why: "Convert the photo to JPG instead: the conversion leaves that data out." }));
+    return { kind, findings: out, patches: x.patches };
+  }
+  const { notes: n, others, sensor, xmp, patches } = await readVideo(blob), out = [];
+  const add = (sev, key, label, value) => { if (value) out.push(F(sev, `video:${key}`, label, value)); };
+  add("high", "place", "GPS location", n.place?.join(" · "));
+  add("high", "author", "Author", n.author?.join(", "));
+  add("medium", "camera", "Camera", [n.make?.join(", "), n.model?.join(", ")].filter(Boolean).join(" "));
+  add("medium", "date", "Date taken", n.date?.join(", "));
+  add("medium", "software", "Software", n.software?.join(", "));
+  add("info", "title", "Title", n.title?.join(", "));
+  add("info", "comment", "Description", n.comment?.join(", "));
+  add("info", "other", "Other notes", uniq(others).join(", "));
+  if (xmp) out.push(...xmpFindings(xmp));
+  if (sensor.length) out.push(F("high", "video:sensor", "Track with sensor data", uniq(sensor).join(", "), { ...MANUAL, why: "Action cameras, drones and phones record movement next to the picture, sometimes the whole route. Convert video makes a file with only the picture and the sound." }));
+  return { kind, findings: out, patches };
+}
+
 // ---------- any file ----------
 
+const BOXED = new Set(["video", "heic"]);
+
 const MIME = { jpeg: "image/jpeg", png: "image/png", webp: "image/webp", pdf: "application/pdf", docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation" };
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", video: "video/mp4", heic: "image/heic" };
+
+/** What a cleaned copy still says. */
+async function recheck(kind, blob) {
+  return BOXED.has(kind) ? inspectBoxes(kind, blob) : inspect(new Uint8Array(await blob.arrayBuffer()));
+}
 
 /** { kind, findings } for the bytes of a file; kind is null when this is not a kind of file the tool reads. `doc` is the pdf-lib document when the caller has one. */
 async function inspect(bytes, doc) {
@@ -522,11 +562,13 @@ async function clean(kind, bytes, doc, opt) {
 // ---- pure:end ----
 
 const MAX_FILES = 20, MAX_BYTES = 300 * 1024 ** 2;
-const KIND_NAME = { jpeg: "JPEG photo", png: "PNG image", webp: "WebP image", pdf: "PDF document", docx: "Word document", xlsx: "Excel workbook", pptx: "PowerPoint presentation" };
+const KIND_NAME = { jpeg: "JPEG photo", png: "PNG image", webp: "WebP image", pdf: "PDF document", docx: "Word document", xlsx: "Excel workbook", pptx: "PowerPoint presentation", video: "Video", heic: "HEIC or AVIF photo" };
 const CHECKED = {
   jpeg: "Location, date, camera, software and author in EXIF; the embedded thumbnail; XMP and IPTC notes; comments; data after the end of the picture (previews, the video of a motion photo).",
   png: "Text notes, EXIF, XMP, Content Credentials, data of other programs, the time of the last change, data after the end of the picture.",
   webp: "Location, date, camera, software and author in EXIF; the embedded thumbnail; XMP; data after the end of the picture.",
+  heic: "Location, date, camera, software and author in EXIF; the embedded thumbnail; XMP.",
+  video: "Location, date, camera, software, title and author in the notes of an MP4, MOV or 3GP file; times in its headers; XMP; tracks with sensor data.",
   pdf: "Document properties and XMP, comments and highlights with their authors, filled form fields, attached files, scripts, hidden layers, cropped pages, pictures left from deleted pages, data inside photos, page thumbnails, earlier versions left by repeated saving.",
   docx: "Document properties (author, company, template, dates, editing time), custom properties, the preview picture, comments, tracked changes, hidden text, the list of people, the path of the template, cropped pictures, data inside photos.",
   xlsx: "Document properties, custom properties, the preview picture, hidden and very hidden sheets, comments, links to other files, the folder on the author's computer, cropped pictures, data inside photos.",
@@ -539,6 +581,10 @@ const reports = new WeakMap();
 /** The report for a file, computed once: { kind, findings }, or { kind: null, why } when it could not be read. */
 function reportOf(file) {
   if (!reports.has(file)) reports.set(file, (async () => {
+    try {
+      const boxed = boxKind(new Uint8Array(await file.slice(0, 32).arrayBuffer()));
+      if (boxed) return await inspectBoxes(boxed, file); // reads only the index, so any size will do
+    } catch (err) { return { kind: null, why: err.message || String(err) }; }
     if (file.size > MAX_BYTES) return { kind: null, why: t("too big to check in the browser (over {size})", { size: formatBytes(MAX_BYTES) }) };
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
@@ -560,8 +606,7 @@ function card(file, rep, urls) {
   const head = el("header", { class: "leak-head" }, [raw("strong", "leak-name", file.name), el("span", { class: "leak-kind" }, [`${t(KIND_NAME[rep.kind] || "Not checked")} · ${formatBytes(file.size)}`])]);
   if (!rep.kind) {
     const text = rep.why ? t("Could not be checked: {reason}", { reason: t(rep.why) })
-      : /\.hei[cf]$/i.test(file.name) ? "HEIC photos usually carry the location and the camera model, but this tool cannot read them. Convert the photo to JPG first: the conversion leaves that data out."
-        : "This kind of file is not analysed here. That does not mean it carries nothing.";
+      : "This kind of file is not analysed here. That does not mean it carries nothing.";
     return el("section", { class: "leak-card" }, [head, el("p", { class: "leak-verdict unknown", text })]);
   }
   const list = [...rep.findings].sort((a, b) => SEV_ORDER[a.sev] - SEV_ORDER[b.sev]), worth = list.filter((f) => f.sev !== "info");
@@ -594,10 +639,10 @@ function card(file, rep, urls) {
 const leakCheckTool = {
   id: "leak-check",
   title: "Privacy check",
-  description: "See what a file gives away before you send or post it: where a photo was taken, who wrote a document, comments, tracked changes, hidden sheets, earlier versions. One button makes cleaned copies. The files are read in this tab and never uploaded.",
-  keywords: ["privacy", "metadata", "leak", "exif", "gps", "location", "author", "hidden data", "tracked changes", "comments", "thumbnail", "inspect document", "anonymize", "before sending", "приватність", "метадані", "перевірити файл", "геолокація", "автор", "приховані дані", "виправлення", "коментарі", "мініатюра", "перед надсиланням", "конфіденційність", "приватность", "метаданные", "скрытые данные"],
+  description: "See what a file gives away before you send or post it: where a photo or a video was taken, who wrote a document, comments, tracked changes, hidden sheets, earlier versions. One button makes cleaned copies. The files are read in this tab and never uploaded.",
+  keywords: ["privacy", "metadata", "leak", "exif", "gps", "location", "author", "hidden data", "tracked changes", "comments", "thumbnail", "inspect document", "anonymize", "before sending", "video", "heic", "mov", "mp4", "відео", "приватність", "метадані", "перевірити файл", "геолокація", "автор", "приховані дані", "виправлення", "коментарі", "мініатюра", "перед надсиланням", "конфіденційність", "приватность", "метаданные", "скрытые данные"],
   accept: "*/*",
-  hint: "Photos, PDFs, Word, Excel and PowerPoint files you are about to send",
+  hint: "Photos, videos, PDFs, Word, Excel and PowerPoint files you are about to send",
   runLabel: "Clean copies",
   renderOptions(root, files) {
     const token = (this.token = {});
@@ -635,10 +680,10 @@ const leakCheckTool = {
       const rep = await reportOf(file);
       const going = (rep.findings || []).filter((f) => f.fix === "auto" || opt[f.fix]);
       if (!going.length) { out.push({ name: file.name, blob: file, note: rep.kind ? t("nothing this tool removes: kept as is") : t("not checked: kept as is") }); continue; }
-      const parts = await clean(rep.kind, new Uint8Array(await file.arrayBuffer()), rep.kind === "pdf" ? await loadPdf(file) : null, opt);
-      const blob = new Blob(parts, { type: OFFICE.includes(rep.kind) && /^application\/vnd\./.test(file.type) ? file.type : MIME[rep.kind] }); // .docm and the like keep their own type
+      const parts = BOXED.has(rep.kind) ? patched(file, rep.patches) : await clean(rep.kind, new Uint8Array(await file.arrayBuffer()), rep.kind === "pdf" ? await loadPdf(file) : null, opt);
+      const blob = new Blob(parts, { type: OFFICE.includes(rep.kind) && /^application\/vnd\./.test(file.type) || BOXED.has(rep.kind) && file.type ? file.type : MIME[rep.kind] }); // .docm and the like keep their own type
       // The copy goes through the same detector as the original: a file that still has what was to be removed is not handed over.
-      const after = await inspect(new Uint8Array(await blob.arrayBuffer()));
+      const after = await recheck(rep.kind, blob);
       const left = going.filter((f) => f.sev !== "info" && after.findings.some((a) => a.key === f.key));
       if (left.length) throw new Error(t("{name}: could not remove {what}, so no cleaned copy was made", { name: file.name, what: labels(left) }));
       const stays = rep.findings.filter((f) => f.sev !== "info" && !going.includes(f));
