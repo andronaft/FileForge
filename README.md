@@ -198,7 +198,7 @@ No build step, no framework, no dependencies to install.
 ## Limits
 
 - Everything runs in browser memory. Very large files (hundreds of MB) may be slow or fail.
-- "Compress PDF" keeps text as text in Smart mode and shrinks only JPEG pictures in RGB or grey; CMYK pictures are left as they are. With a size limit it turns pages into pictures only when nothing else fits.
+- "Compress PDF" keeps text as text in Smart mode and shrinks pictures in RGB or grey, JPEG and lossless; CMYK pictures are left as they are. With a size limit it turns pages into pictures only when nothing else fits.
 - "Encrypt files" is only as strong as the password: use the generator or a long phrase. A forgotten password cannot be recovered.
 - "Privacy check" reports what it knows how to find; it does not certify a file as clean. Comments, tracked changes and hidden sheets in Office files are reported, not removed.
 - Word to PDF keeps the content and structure (headings, lists, tables, pictures, links), not the exact page layout, columns or fonts; old binary `.doc` files are not read. PDF to Word reads the text layer (run OCR on scans first) and rebuilds paragraphs and headings, not the exact layout; tables come out as tab-separated lines.
@@ -220,6 +220,18 @@ See [docs/PUBLISHING.md](docs/PUBLISHING.md): a `vX.Y.Z` tag (or **Actions → r
 builds both zips, creates a [GitHub Release](https://github.com/andronaft/FileForge/releases) and submits them
 to the [Chrome Web Store](https://chromewebstore.google.com/detail/lmnnhcoblacbhagicaambfbbmbpnachn), [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/hojhdldoiddehenhdplklgagemcopbea) (manual upload for now) and [addons.mozilla.org](https://addons.mozilla.org/firefox/addon/fileforge-image-pdf-file-tools/).
 Store listing text: [docs/store-listing.md](docs/store-listing.md); changes per version: [CHANGELOG.md](CHANGELOG.md).
+
+## Tests
+
+What file tools leave behind, checked in December 2026 with invented files. FileForge is in the tables too, with the mistakes I found in it.
+
+- [Word to PDF: comments, tracked changes and the author's name](https://zhukovskyi.space/tools/fileforge/guides/word-to-pdf-comments-and-author/)
+- [A page deleted from a PDF that is still in the file](https://zhukovskyi.space/tools/fileforge/guides/deleted-page-still-in-pdf/)
+- [What a cropped PDF still contains](https://zhukovskyi.space/tools/fileforge/guides/cropped-pdf-hidden-part/)
+- [Redacting a PDF properly](https://zhukovskyi.space/tools/fileforge/guides/redact-pdf-properly/)
+- [Photo location after converting, compressing or resizing](https://zhukovskyi.space/tools/fileforge/guides/photo-location-after-converting/) and [in videos](https://zhukovskyi.space/tools/fileforge/guides/video-location/)
+- [Six PDF compressors on the same three files](https://zhukovskyi.space/blog/pdf-compressors-tested/)
+- [How long online converters keep your file](https://zhukovskyi.space/blog/how-long-converters-keep-files/)
 
 Why I built it: [I stopped uploading my files to random converter sites](https://zhukovskyi.space/blog/fileforge/). Made by [Andrii Zhukovskyi](https://zhukovskyi.space/).
 
