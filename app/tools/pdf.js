@@ -8,6 +8,7 @@ import { bareJpeg } from "./metadata.js";
 import { inflate, unpredict, toRgba } from "../pdf-pixels.js";
 import { nupLayout } from "../nup-layout.js";
 import { liftInk } from "../ink.js";
+import { inkBoxOf } from "../ink-box.js";
 import { stringsIn, simpleGlyphs, subsetGlyphs } from "../font-subset.js";
 
 const { PDFDocument, PDFDict, PDFName, PDFRef, PDFArray, PDFStream, degrees, PageSizes, StandardFonts, rgb } = PDFLib;
@@ -1599,22 +1600,54 @@ const pdfToTextTool = {
 
 const MM = 72 / 25.4;
 
-/** Bounding box of non-white pixels in a rendered page, in canvas pixels, or null for a blank page. */
-function inkBox(canvas, threshold = 235) {
-  const { width: w, height: h } = canvas;
-  const d = canvas.getContext("2d").getImageData(0, 0, w, h).data;
-  let x0 = w, y0 = h, x1 = -1, y1 = -1;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-    const i = (y * w + x) * 4;
-    if (d[i] < threshold || d[i + 1] < threshold || d[i + 2] < threshold) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-  }
-  return x1 < 0 ? null : { x0, y0, x1: x1 + 1, y1: y1 + 1 };
+/**
+ * Rebuild the pages picked by `marked(index)` as pictures of what is seen on them and copy the rest untouched, so that
+ * nothing else those pages held (covered text, a cut-off margin, form fields) is in the new document.
+ * `paint(g, index, scale)` draws on a picture before it is stored; `stuck` is the error for a file whose untouched
+ * pages can't be separated from the rebuilt ones.
+ */
+async function pagesToPictures(file, marked, { dpi = 200, paint, progress, stuck }) {
+  const src = await loadPdf(file);
+  const doc = await pdfjsOpen(new Uint8Array(await file.arrayBuffer()));
+  const out = await PDFDocument.create();
+  const scale = dpi / 72;
+  let rebuilt = 0;
+  try {
+    // Pages that get rebuilt as pictures are emptied in the source first: a link or a form field on an untouched
+    // page would otherwise carry their original text into the output. Untouched pages are copied in one go, so
+    // fonts and pictures they share are stored once.
+    const total = src.getPageCount(), kept = [], hidden = [];
+    for (let i = 0; i < total; i++) { if (marked(i)) hidden.push(...annotsOf(src.getPage(i)).map(([, d]) => d)); else kept.push(i); }
+    for (let i = 0; i < total; i++) if (marked(i)) gutPage(src.getPage(i).node);
+    const stays = annotsShown(src, kept);
+    emptyAnnots(src.context, hidden.filter((d) => !stays.has(d)));
+    // Pages often share one list of pictures and text blocks: what only a rebuilt page shows must not come along.
+    if (kept.length && !tightenResources(src)) throw new Error(stuck);
+    const copies = new Map((await out.copyPages(src, kept)).map((p, k) => [kept[k], p]));
+    progress?.start(doc.numPages);
+    for (let i = 0; i < doc.numPages; i++) {
+      await progress?.tick(`page ${i + 1}`);
+      if (copies.has(i)) { out.addPage(copies.get(i)); continue; }
+      const page = await doc.getPage(i + 1), base = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
+      const g = canvas.getContext("2d");
+      g.fillStyle = "#fff"; g.fillRect(0, 0, canvas.width, canvas.height);
+      await page.render({ canvasContext: g, viewport: vp, intent: "print" }).promise;
+      paint?.(g, i, scale);
+      const jpg = await out.embedJpg(await (await toBlob(canvas, "image/jpeg", 0.9)).arrayBuffer());
+      out.addPage([base.width, base.height]).drawImage(jpg, { x: 0, y: 0, width: base.width, height: base.height });
+      page.cleanup(); rebuilt++;
+    }
+  } finally { await doc.destroy(); }
+  sweepPdf(out);
+  return { doc: out, rebuilt };
 }
 
 const cropPdfTool = {
   id: "pdf-crop",
   title: "Crop PDF pages",
-  description: "Trim margins from every page by exact millimetres, or let FileForge find the printed area and cut away the white space automatically. What is cut off is hidden, not deleted.",
+  description: "Trim margins from every page by exact millimetres, or let FileForge find the printed area and cut away the white space automatically. What is cut off is hidden, or removed for good if you tick the box.",
   keywords: ["margins", "trim", "whitespace", "cropbox", "cut"],
   accept: "application/pdf,.pdf",
   hint: "One or more PDF files",
@@ -1631,10 +1664,14 @@ const cropPdfTool = {
     mode.addEventListener("change", () => { autoRow.hidden = mode.value !== "auto"; manualRow.hidden = mode.value !== "manual"; });
     const picker = el("div", { hidden: true });
     which.addEventListener("change", () => { rangesField.hidden = picker.hidden = which.value !== "ranges"; });
+    const forGood = checkbox("Remove the cut-off part for good (cropped pages become pictures)", false);
+    const stays = el("div", { class: "stat", text: "The cut-off part stays in the file, and anyone can bring it back. Tick the box above before you share the file with someone who shouldn't see it." });
+    const gone = el("div", { class: "stat", hidden: true, text: "Cropped pages are saved as pictures of what is left, so their text can't be selected or searched any more." });
+    forGood.input.addEventListener("change", () => { stays.hidden = forGood.input.checked; gone.hidden = !stays.hidden; });
     root.append(el("div", { class: "row" }, [field("Mode", mode), field("Apply to", which), rangesField]), autoRow, manualRow,
-      el("div", { class: "stat", text: "The cut-off part stays in the file, and anyone can bring it back. To remove a name or a number for good, use Redact PDF." }), picker);
+      forGood.label, stays, gone, picker);
     if (files.length === 1) { closeDocs(); pagePicker(picker, files[0], ranges); }
-    this.opts = { mode, pad, top, right, bottom, left, which, ranges };
+    this.opts = { mode, pad, top, right, bottom, left, which, ranges, forGood };
   },
   async run(files, _root, progress) {
     const o = this.opts, out = [];
@@ -1643,7 +1680,7 @@ const cropPdfTool = {
       const doc = await loadPdf(file);
       const total = doc.getPageCount();
       const indices = o.which.value === "all" ? Array.from({ length: total }, (_, i) => i) : parseRanges(o.ranges.value, total);
-      let cropped = 0;
+      const cropped = new Set();
       if (o.mode.value === "manual") {
         for (const i of indices) {
           const page = doc.getPage(i);
@@ -1651,12 +1688,12 @@ const cropPdfTool = {
           const l = Number(o.left.value) * MM, r = Number(o.right.value) * MM, tp = Number(o.top.value) * MM, b = Number(o.bottom.value) * MM;
           if (l + r >= width || tp + b >= height) throw new Error(t("The margins are larger than the page"));
           cropToView(page, view, l, b, width - r, height - tp);
-          cropped++;
+          cropped.add(i);
         }
       } else {
         const boxes = new Map();
         const scale = 0.5;
-        await renderPages(file, scale, indices, async (canvas, n, wPt, hPt) => { boxes.set(n - 1, { box: inkBox(canvas), wPt, hPt, cw: canvas.width, ch: canvas.height }); }, null);
+        await renderPages(file, scale, indices, async (canvas, n, wPt, hPt) => { boxes.set(n - 1, { box: inkBoxOf(canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height), wPt, hPt, cw: canvas.width, ch: canvas.height }); }, null);
         const padPt = Number(o.pad.value) * MM;
         for (const i of indices) {
           const info = boxes.get(i);
@@ -1668,10 +1705,16 @@ const cropPdfTool = {
           const x0 = Math.max(0, info.box.x0 * kx - padPt), x1 = Math.min(width, info.box.x1 * kx + padPt);
           const yTop = Math.max(0, info.box.y0 * ky - padPt), yBottom = Math.min(height, info.box.y1 * ky + padPt);
           cropToView(page, view, x0, height - yBottom, x1, height - yTop);
-          cropped++;
+          cropped.add(i);
         }
       }
-      out.push({ name: `${baseName(file.name)}-cropped.pdf`, blob: pdfBlob(await doc.save()), note: t("{n} of {total} pages cropped", { n: cropped, total }) });
+      let done = doc, note = t("{n} of {total} pages cropped", { n: cropped.size, total });
+      if (o.forGood.input.checked && cropped.size) {
+        const hidden = new File([await doc.save()], file.name, { type: "application/pdf" });
+        ({ doc: done } = await pagesToPictures(hidden, (i) => cropped.has(i), { progress, stuck: "This PDF is built in a way that could leave the cut-off part inside. Choose “All pages” and try again" }));
+        note += ` · ${t("the cut-off part is gone for good")}`;
+      }
+      out.push({ name: `${baseName(file.name)}-cropped.pdf`, blob: pdfBlob(await done.save()), note });
     }
     return out;
   },
@@ -2311,4 +2354,4 @@ const signTool = {
 export const pdfTools = [mergeTool, splitTool, signTool, reorderTool, rotatePdfTool, deletePagesTool, cropPdfTool, nupTool, bookletTool, pageNumbersTool, watermarkPdfTool, stampTool, formTool, compressPdfTool, pdfMetadataTool, imagesToPdfTool, pdfToImagesTool, extractImagesTool, pdfToTextTool];
 
 // Shared with the PDF tools in pdf-more.js (passwords, repair, redact, compare).
-export { shrinkFonts, pdfjsLib, pdfjsOpen, openDoc, closeDocs, renderThumb, renderPages, loadPdf, pdfBlob, fontFor, unusedContent, gutPage, annotsOf, emptyAnnots, tightenResources, annotsShown, sweepPdf, stripMetadata, jpegInside, infoRows, pageView, embedPicture, fitPdf, rasterisePdf, toBlob as canvasBlob };
+export { shrinkFonts, pdfjsLib, pdfjsOpen, openDoc, closeDocs, renderThumb, renderPages, loadPdf, pdfBlob, fontFor, unusedContent, gutPage, annotsOf, emptyAnnots, tightenResources, annotsShown, sweepPdf, stripMetadata, pagesToPictures, jpegInside, infoRows, pageView, embedPicture, fitPdf, rasterisePdf, toBlob as canvasBlob };

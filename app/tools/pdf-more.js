@@ -1,6 +1,6 @@
 // More PDF tools: passwords and permissions (qpdf), repair, true redaction and text comparison.
 import { el, baseName, field, select, checkbox, formatBytes, plural, toast, t } from "../util.js";
-import { pdfjsOpen, openDoc, closeDocs, renderThumb, loadPdf, pdfBlob, canvasBlob, gutPage, annotsOf, annotsShown, emptyAnnots, tightenResources, sweepPdf } from "./pdf.js";
+import { pdfjsOpen, openDoc, closeDocs, renderThumb, loadPdf, pdfBlob, canvasBlob, pagesToPictures, sweepPdf } from "./pdf.js";
 import { textSpan, findIn, findAcross } from "../text-span.js";
 import { qpdf, qpdfMessage, pdfLock, decryptPdf, PdfPasswordError } from "../qpdf.js";
 import { salvagePdf } from "../pdf-salvage.js";
@@ -325,44 +325,12 @@ const redactPdfTool = {
   async run(files, _root, progress) {
     const st = this.state, o = this.opts;
     if (!st?.boxes.length && !o.all.input.checked) throw new Error("Mark at least one area to hide");
-    const src = await loadPdf(files[0]);
-    const doc = await pdfjsOpen(await bytesOf(files[0]));
-    const out = await PDFDocument.create();
-    const scale = (Number(o.dpi.value) || 200) / 72;
-    let rebuilt = 0;
-    try {
-      // Pages that get rebuilt as pictures are emptied in the source first: a link or a form field on an untouched
-      // page would otherwise carry their original text into the output. Untouched pages are copied in one go, so
-      // fonts and pictures they share are stored once.
-      const all = o.all.input.checked, total = src.getPageCount(), kept = [];
-      const marked = (i) => all || (st?.boxes || []).some((b) => b.page === i);
-      const hidden = [];
-      for (let i = 0; i < total; i++) { if (marked(i)) hidden.push(...annotsOf(src.getPage(i)).map(([, d]) => d)); else kept.push(i); }
-      for (let i = 0; i < total; i++) if (marked(i)) gutPage(src.getPage(i).node);
-      const stays = annotsShown(src, kept);
-      emptyAnnots(src.context, hidden.filter((d) => !stays.has(d)));
-      // Pages often share one list of pictures and text blocks: what only a redacted page shows must not come along.
-      if (kept.length && !tightenResources(src)) throw new Error("This PDF is built in a way that could leave hidden text inside. Tick “Turn every page into an image” and save again");
-      const copies = new Map((await out.copyPages(src, kept)).map((p, k) => [kept[k], p]));
-      progress?.start(doc.numPages);
-      for (let i = 0; i < doc.numPages; i++) {
-        await progress?.tick(`page ${i + 1}`);
-        const boxes = (st?.boxes || []).filter((b) => b.page === i);
-        if (copies.has(i)) { out.addPage(copies.get(i)); continue; }
-        const page = await doc.getPage(i + 1), base = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale });
-        const canvas = document.createElement("canvas");
-        canvas.width = Math.ceil(vp.width); canvas.height = Math.ceil(vp.height);
-        const g = canvas.getContext("2d");
-        g.fillStyle = "#fff"; g.fillRect(0, 0, canvas.width, canvas.height);
-        await page.render({ canvasContext: g, viewport: vp, intent: "print" }).promise;
-        g.fillStyle = "#000";
-        for (const b of boxes) g.fillRect(b.x * scale, b.y * scale, b.w * scale, b.h * scale);
-        const jpg = await out.embedJpg(await (await canvasBlob(canvas, "image/jpeg", 0.9)).arrayBuffer());
-        out.addPage([base.width, base.height]).drawImage(jpg, { x: 0, y: 0, width: base.width, height: base.height });
-        page.cleanup(); rebuilt++;
-      }
-    } finally { await doc.destroy(); }
-    sweepPdf(out);
+    const all = o.all.input.checked, boxesOn = (i) => (st?.boxes || []).filter((b) => b.page === i);
+    const { doc: out, rebuilt } = await pagesToPictures(files[0], (i) => all || boxesOn(i).length > 0, {
+      dpi: Number(o.dpi.value) || 200, progress,
+      paint: (g, i, scale) => { g.fillStyle = "#000"; for (const b of boxesOn(i)) g.fillRect(b.x * scale, b.y * scale, b.w * scale, b.h * scale); },
+      stuck: "This PDF is built in a way that could leave hidden text inside. Tick “Turn every page into an image” and save again",
+    });
     const blob = pdfBlob(await out.save());
     return [{ name: `${baseName(files[0].name)}-redacted.pdf`, blob, note: `${t("{areas} hidden", { areas: plural(st.boxes.length, "area") })} · ${t("{pages} rebuilt as images", { pages: plural(rebuilt, "page") })}` }];
   },
