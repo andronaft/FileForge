@@ -7,6 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/andronaft/FileForge?label=release)](https://github.com/andronaft/FileForge/releases/latest)
 [![CI](https://github.com/andronaft/FileForge/actions/workflows/ci.yml/badge.svg)](https://github.com/andronaft/FileForge/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Featured on SuperLaunch List](https://superlaunchlist.com/badge.svg)](https://superlaunchlist.com?ref=https%3A%2F%2Fgithub.com%2Fandronaft%2Ffileforge)
 
 Local-first file tools for the browser: crop, resize, rotate, compress and convert images (including HEIC), merge/split/rotate PDFs, turn Markdown into PDF, convert CSV ⇄ JSON. 87 tools, everything runs on your device. Nothing is uploaded anywhere.
 
