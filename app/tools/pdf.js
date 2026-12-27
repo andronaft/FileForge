@@ -7,6 +7,7 @@ import { toBrowserImage } from "../heic.js";
 import { bareJpeg } from "./metadata.js";
 import { inflate, unpredict, toRgba } from "../pdf-pixels.js";
 import { nupLayout } from "../nup-layout.js";
+import { liftInk } from "../ink.js";
 import { stringsIn, simpleGlyphs, subsetGlyphs } from "../font-subset.js";
 
 const { PDFDocument, PDFDict, PDFName, PDFRef, PDFArray, PDFStream, degrees, PageSizes, StandardFonts, rgb } = PDFLib;
@@ -1813,8 +1814,8 @@ const signTool = {
         const g = c.getContext("2d", { willReadFrequently: true });
         g.drawImage(img, 0, 0, c.width, c.height);
         // a photo or scan of a signature on paper: make the paper transparent
-        const id = g.getImageData(0, 0, c.width, c.height), d = id.data;
-        for (let i = 0; i < d.length; i += 4) { const v = (d[i] + d[i + 1] + d[i + 2]) / 3; if (v > 200) d[i + 3] = 0; else if (v > 150) d[i + 3] = Math.round(d[i + 3] * (200 - v) / 50); }
+        const id = g.getImageData(0, 0, c.width, c.height);
+        liftInk(id);
         g.putImageData(id, 0, 0);
         const url = trimToInk(c);
         if (!url) throw new Error("No signature found in that image");

@@ -1142,6 +1142,7 @@ export default {
   "Detect the background colour from the corners of each image": "Визначати колір фону за кутами кожного зображення",
   "Only the background around the subject (keep the same colour inside it)": "Лише фон навколо об'єкта (той самий колір усередині лишається)",
   "Smooth edges": "Згладити краї",
+  "Signature or stamp on paper: keep only the ink, even in shade": "Підпис або печатка на папері: лишити тільки чорнило, навіть у тіні",
   "Trim empty margins": "Обрізати порожні поля",
   "{pct}% of the image becomes transparent · click the image to pick another colour": "{pct}% зображення стане прозорим · клацніть на зображенні, щоб вибрати інший колір",
   "preview of {name}": "попередній перегляд {name}",

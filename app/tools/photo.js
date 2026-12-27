@@ -1,5 +1,6 @@
 // Photo tools built on the image engine: annotate a screenshot, ID / passport photos, and document photo → scan.
 import { el, baseName, field, select, number, checkbox, formatBytes, plural, toast, t } from "../util.js";
+import { liftInk } from "../ink.js";
 import { loadImage, makeCanvas, dims, encode, formatQualityRow, formatOf, outName, MIME } from "./image.js";
 
 const { PDFDocument } = PDFLib;
@@ -897,32 +898,36 @@ const transparentTool = {
     const tol = el("input", { type: "range", min: 1, max: 100, value: 18 }), tolLabel = el("span", { class: "stat", text: "18" });
     const connected = checkbox("Only the background around the subject (keep the same colour inside it)", true);
     const soften = checkbox("Smooth edges", true), trim = checkbox("Trim empty margins", false);
+    const ink = checkbox("Signature or stamp on paper: keep only the ink, even in shade", false);
     const format = select([["png", "PNG"], ["webp", "WebP"]], "png");
     const canvas = el("canvas", { class: "checker" });
     const stage = el("div", { class: "crop-stage" }, [canvas]);
     const info = el("div", { class: "stat", text: "Loading…" });
     root.append(
+      el("div", { class: "row" }, [ink.label]),
       el("div", { class: "row" }, [field("Colour to remove", colour), auto.label, field("Tolerance", el("div", { class: "row" }, [tol, tolLabel]))]),
       el("div", { class: "row" }, [connected.label, soften.label, trim.label, field("Output format", format)]),
       stage, info,
     );
-    this.opts = { colour, auto, tol, connected, soften, trim, format };
+    this.opts = { colour, auto, tol, connected, soften, trim, format, ink };
     let src = null; // ImageData of the preview, untouched
     const paint = () => {
       if (!src) return;
       const img = new ImageData(new Uint8ClampedArray(src.data), src.width, src.height);
       const bg = auto.input.checked ? cornerColour(src.data, src.width, src.height) : unhex(colour.value);
       if (auto.input.checked) colour.value = hex(bg);
-      const cleared = removeBackground(img, bg, Number(tol.value), connected.input.checked, soften.input.checked);
+      const cleared = ink.input.checked ? src.width * src.height - liftInk(img) : removeBackground(img, bg, Number(tol.value), connected.input.checked, soften.input.checked);
       canvas.getContext("2d").putImageData(img, 0, 0);
       const pct = Math.round((cleared / (src.width * src.height)) * 100);
-      info.textContent = t("{pct}% of the image becomes transparent · click the image to pick another colour", { pct }) + (files.length > 1 ? ` · ${t("preview of {name}", { name: files[0].name })}` : "");
+      info.textContent = t(ink.input.checked ? "{pct}% transparent" : "{pct}% of the image becomes transparent · click the image to pick another colour", { pct }) + (files.length > 1 ? ` · ${t("preview of {name}", { name: files[0].name })}` : "");
     };
     tol.addEventListener("input", () => { tolLabel.textContent = tol.value; paint(); });
     colour.addEventListener("input", () => { auto.input.checked = false; paint(); });
-    for (const c of [auto, connected, soften]) c.input.addEventListener("change", paint);
+    const modes = () => { for (const c of [colour, tol, auto.input, connected.input, soften.input]) c.disabled = ink.input.checked; };
+    for (const c of [auto, connected, soften, ink]) c.input.addEventListener("change", () => { modes(); paint(); });
+    modes();
     canvas.addEventListener("click", (e) => {
-      if (!src) return;
+      if (!src || ink.input.checked) return;
       const r = canvas.getBoundingClientRect();
       const x = Math.max(0, Math.min(src.width - 1, Math.floor((e.clientX - r.left) * src.width / r.width))), y = Math.max(0, Math.min(src.height - 1, Math.floor((e.clientY - r.top) * src.height / r.height)));
       const i = (y * src.width + x) * 4;
@@ -953,7 +958,7 @@ const transparentTool = {
       if (img.close) img.close();
       const data = g.getImageData(0, 0, c.width, c.height);
       const bg = o.auto.input.checked ? cornerColour(data.data, c.width, c.height) : unhex(o.colour.value);
-      const cleared = removeBackground(data, bg, Number(o.tol.value), o.connected.input.checked, o.soften.input.checked);
+      const cleared = o.ink.input.checked ? d.w * d.h - liftInk(data) : removeBackground(data, bg, Number(o.tol.value), o.connected.input.checked, o.soften.input.checked);
       g.putImageData(data, 0, 0);
       if (o.trim.input.checked) c = trimTransparent(c);
       const mime = o.format.value === "webp" ? "image/webp" : "image/png";
