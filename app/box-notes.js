@@ -132,7 +132,9 @@ function readMoov(b) {
     patches.push([at, new Uint8Array(n)]);
   };
 
-  const [moov] = boxes(b), kids = boxes(b, moov.body, moov.end), find = (x, type) => x && boxes(b, x.body, x.end).find((k) => k.type === type);
+  const [moov] = boxes(b);
+  if (!moov) throw new Error("the video has no index: it may be cut off");
+  const kids = boxes(b, moov.body, moov.end), find = (x, type) => x && boxes(b, x.body, x.end).find((k) => k.type === type);
   for (const x of kids) if (x.type === "udta") udta(x); else if (x.type === "meta") meta(x);
   for (const x of kids) if (x.type === "mvhd") times(x);
   for (const x of kids) {

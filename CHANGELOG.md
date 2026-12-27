@@ -17,6 +17,7 @@
 - **Privacy check** reads videos (MP4, MOV, 3GP) and HEIC photos: where and when they were taken, with what, by whom. The
   clean copy has these notes overwritten in place, so picture and sound stay exactly as they were, and even a very big
   video takes a moment. It also tells you about tracks with sensor data, which can hold a whole route.
+- **Remove metadata** takes HEIC photos and videos (MP4, MOV, 3GP) too.
 - **Crop PDF** can remove the cut-off part for good. Without the new box it is only hidden, as in most programs, and
   anyone can bring it back. With it, cropped pages are saved as pictures of what is left.
 

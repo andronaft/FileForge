@@ -584,7 +584,7 @@ function reportOf(file) {
     try {
       const boxed = boxKind(new Uint8Array(await file.slice(0, 32).arrayBuffer()));
       if (boxed) return await inspectBoxes(boxed, file); // reads only the index, so any size will do
-    } catch (err) { return { kind: null, why: err.message || String(err) }; }
+    } catch (err) { return { kind: null, why: err instanceof TypeError || err instanceof RangeError ? "the file is damaged or is not what its name says" : err.message || String(err) }; }
     if (file.size > MAX_BYTES) return { kind: null, why: t("too big to check in the browser (over {size})", { size: formatBytes(MAX_BYTES) }) };
     try {
       const bytes = new Uint8Array(await file.arrayBuffer());
