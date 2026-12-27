@@ -1371,7 +1371,7 @@ const pageNumbersTool = {
   runLabel: "Add numbers",
   renderOptions(root) {
     const position = select([["bottom-center", "Bottom centre"], ["bottom-right", "Bottom right"], ["bottom-left", "Bottom left"], ["top-center", "Top centre"], ["top-right", "Top right"], ["top-left", "Top left"]], "bottom-center");
-    const format = select([["{n}", "1, 2, 3"], ["{n} / {total}", "1 / 10"], ["Page {n}", "Page 1"], ["Page {n} of {total}", "Page 1 of 10"], ["- {n} -", "- 1 -"]], "{n}");
+    const format = select([["{n}", "1, 2, 3"], ["{n} / {total}", "1 / 10"], [t("Page {n}"), "Page 1"], [t("Page {n} of {total}"), "Page 1 of 10"], ["- {n} -", "- 1 -"]], "{n}");
     const size = number(11, { min: 6, max: 48 });
     const start = number(1, { min: 0 });
     const margin = number(28, { min: 4, max: 200 });
