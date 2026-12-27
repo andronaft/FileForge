@@ -296,6 +296,7 @@ const idPhotoTool = {
       el("div", { class: "stat", text: "Drag the frame to move it, drag a corner to resize. Fit the top of the head and the chin between the two dashed lines." }),
       el("div", { class: "row" }, [field("Output", sheet), dpiField, cut.label]), onlineRow,
       info,
+      el("div", { class: "stat", text: "For a passport, only crop the photo. The US and the UK, for example, do not accept a changed background, filters or retouching." }),
     );
     this.opts = { preset, cw, ch, sheet, dpi, cut, pxW, maxKb };
 

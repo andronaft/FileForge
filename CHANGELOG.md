@@ -26,6 +26,7 @@
 - **Compress PDF** takes letters that the document never uses out of its embedded TrueType fonts, so files made mostly
   of text get smaller too. The pages look exactly the same and the text can still be copied. Fonts are left alone in
   forms that can be filled in, in OpenType (CFF) fonts and wherever the encoding is unusual.
+- **ID & passport photo** says that a passport photo should only be cropped: the US and the UK refuse changed ones.
 - **Sign & fill PDF**: a signature photographed in shade no longer comes with a grey patch of paper. The paper is measured
   all over the photo, not taken as "lighter than a fixed grey", and notebook lines go too.
 - **Transparent background** has a new switch for a signature or stamp on paper that keeps only the ink.

@@ -975,6 +975,7 @@ export default {
   "Print sheet A4 (PDF)": "Аркуш A4 для друку (PDF)",
   "One photo (JPEG)": "Одне фото (JPEG)",
   "Thin cut lines": "Тонкі лінії для різання",
+  "For a passport, only crop the photo. The US and the UK, for example, do not accept a changed background, filters or retouching.": "Для паспорта фото лише обрізайте. Наприклад, США й Велика Британія не приймають заміненого фону, фільтрів чи ретуші.",
   "Drag the frame to move it, drag a corner to resize. Fit the top of the head and the chin between the two dashed lines.": "Перетягніть рамку, щоб пересунути її, або кут, щоб змінити розмір. Маківка й підборіддя мають бути між двома пунктирними лініями.",
   "{w} × {h} mm": "{w} × {h} мм",
   "{n} per {sheet} sheet": "{n} шт. на аркуші {sheet}",
