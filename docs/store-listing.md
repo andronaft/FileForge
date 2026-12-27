@@ -35,7 +35,7 @@ IMAGES
 • Transparent background for logos, signatures and product shots on a plain colour
 • Video to GIF, video to images and video to MP3 (or WAV)
 • Right-click any page → screenshot the visible part or the whole page, straight into the annotation tool
-• Remove metadata: see the camera, date, exposure and GPS location first, then strip EXIF, GPS, XMP and comments without re-encoding
+• Remove metadata: see the camera, date, exposure and GPS location first, then strip EXIF, GPS, XMP and comments without re-encoding; HEIC photos and MP4, MOV and 3GP videos too
 • Compress to a target size, e.g. "under 200 KB"
 • Favicon and app-icon generator: favicon.ico, every PNG size, HTML snippet and web manifest
 • Adjust: brightness, contrast, saturation, hue, blur, sharpen, grayscale, sepia, one-click looks, live preview
@@ -90,7 +90,7 @@ TEXT & DATA
 • Pipeline: chain tools (resize → adjust → watermark → compress) and run them on every file at once
 • Document pack: photos, scans and PDFs as one PDF under the size limit of an upload form (1, 2, 5, 10 MB)
 • Safe copy: write who a passport or ID copy is for across the whole page before you send it
-• Privacy check: what a photo, PDF, Word or Excel file gives away (location, author, comments, hidden sheets), and cleaned copies
+• Privacy check: what a photo, video, PDF, Word or Excel file gives away (location, author, comments, hidden sheets, rows and columns, pages deleted only on the surface), and cleaned copies
 • Video: compress to fit WhatsApp, Telegram or e-mail (25 MB, 100 MB or your own limit), convert iPhone MOV and MKV to MP4, trim, rotate and crop to 9:16 for Reels and TikTok
 • Images to GIF; split a PDF into parts under a size limit; ID photos in exact pixels and KB for online applications
 

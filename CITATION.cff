@@ -7,8 +7,8 @@ authors:
     family-names: Zhukovskyi
     website: "https://zhukovskyi.space/"
 abstract: "Crop, resize, compress and convert images (HEIC included), merge and split PDFs, Markdown to PDF, CSV and JSON tools. A Chrome and Firefox extension plus a web app; nothing is uploaded."
-version: 1.9.0
-date-released: 2026-11-26
+version: 1.11.0
+date-released: 2026-12-28
 license: MIT
 url: "https://zhukovskyi.space/tools/fileforge/"
 repository-code: "https://github.com/andronaft/FileForge"
