@@ -1,6 +1,7 @@
 // More PDF tools: passwords and permissions (qpdf), repair, true redaction and text comparison.
 import { el, baseName, field, select, checkbox, formatBytes, plural, toast, t } from "../util.js";
-import { pdfjsOpen, openDoc, closeDocs, renderThumb, loadPdf, pdfBlob, canvasBlob, gutPage, sweepPdf } from "./pdf.js";
+import { pdfjsOpen, openDoc, closeDocs, renderThumb, loadPdf, pdfBlob, canvasBlob, gutPage, annotsOf, emptyAnnots, tightenResources, sweepPdf } from "./pdf.js";
+import { textSpan } from "../text-span.js";
 import { qpdf, qpdfMessage, pdfLock, decryptPdf, PdfPasswordError } from "../qpdf.js";
 import { salvagePdf } from "../pdf-salvage.js";
 import { documentWords, compareWords } from "../diff.js";
@@ -226,6 +227,8 @@ const redactPdfTool = {
       const q = find.value.trim().toLowerCase().replace(/\s+/g, " ");
       if (!q || !this.doc) return;
       let hits = 0;
+      const pen = document.createElement("canvas").getContext("2d");
+      const measure = (font, s) => { pen.font = `100px ${font}`; return pen.measureText(s).width / 100; };
       const heightOf = (it) => it.height || Math.hypot(it.transform[2], it.transform[3]) || 10;
       for (let i = 0; i < this.doc.numPages; i++) {
         const page = await this.doc.getPage(i + 1), vp = page.getViewport({ scale: 1 });
@@ -234,31 +237,44 @@ const redactPdfTool = {
         const lines = [];
         for (const it of (await page.getTextContent()).items) {
           if (!it.str || !it.width) continue;
-          const last = lines.at(-1), y = it.transform[5];
-          if (last && Math.abs(last.y - y) < heightOf(it) * 0.5) last.items.push(it); else lines.push({ y, items: [it] });
+          // Text may run in any direction (a turned page): `along` is the way it reads, `y` the height of its baseline.
+          const [a, b, c, d, e, f] = it.transform, n = Math.hypot(a, b) || 1, ux = a / n, uy = b / n, up = a * d - b * c < 0 ? -1 : 1;
+          Object.assign(it, { ux, uy, up, along: e * ux + f * uy });
+          const last = lines.at(-1), y = f * ux - e * uy;
+          if (last && Math.abs(last.y - y) < heightOf(it) * 0.5 && last.ux * ux + last.uy * uy > 0.99) last.items.push(it); else lines.push({ y, ux, uy, items: [it] });
         }
         for (const line of lines) {
           let text = "", end = null;
           const spans = [];
           for (const it of line.items) {
-            if (end != null && it.transform[4] - end > heightOf(it) * 0.15 && !/\s$/.test(text) && !/^\s/.test(it.str)) text += " ";
+            if (end != null && it.along - end > heightOf(it) * 0.15 && !/\s$/.test(text) && !/^\s/.test(it.str)) text += " ";
             spans.push({ it, from: text.length, to: text.length + it.str.length });
-            text += it.str; end = it.transform[4] + it.width;
+            text += it.str; end = it.along + it.width;
           }
           const hay = text.toLowerCase().replace(/\s/g, " ");
           for (let at = hay.indexOf(q); at >= 0; at = hay.indexOf(q, at + q.length)) {
             for (const { it, from, to } of spans) {
               const a = Math.max(at, from), b = Math.min(at + q.length, to);
               if (a >= b) continue;
-              const [, , , , e, f] = it.transform, h = heightOf(it), len = it.str.length;
-              // The position inside a piece is estimated by character count; letters differ in width, so the box
-              // gets a third of a line height of slack on each side. Too wide is fine here, too narrow is not.
-              const x0 = e + it.width * ((a - from) / len) - h * 0.3, x1 = e + it.width * ((b - from) / len) + h * 0.3;
-              const [ax, ay] = vp.convertToViewportPoint(x0, f - h * 0.3), [bx, by] = vp.convertToViewportPoint(x1, f + h);
-              st.boxes.push({ page: i, x: Math.min(ax, bx), y: Math.min(ay, by) - 1, w: Math.abs(bx - ax), h: Math.abs(by - ay) + 2 });
+              const [, , , , e, f] = it.transform, h = heightOf(it);
+              // Where a word starts inside a piece is an estimate, see textSpan(). Too wide is fine here, too narrow is not.
+              const [s0, s1] = it.dir === "rtl" ? [0, it.width] : textSpan(it.str, a - from, b - from, it.width, Math.hypot(it.transform[0], it.transform[1]) || h, measure);
+              const corner = (s, v) => vp.convertToViewportPoint(e + it.ux * s - it.uy * it.up * v, f + it.uy * s + it.ux * it.up * v);
+              const pts = [corner(s0 - h * 0.3, -h * 0.3), corner(s1 + h * 0.3, -h * 0.3), corner(s0 - h * 0.3, h), corner(s1 + h * 0.3, h)];
+              const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), x = Math.min(...xs), y = Math.min(...ys);
+              st.boxes.push({ page: i, x: x - 1, y: y - 1, w: Math.max(...xs) - x + 2, h: Math.max(...ys) - y + 2 });
             }
             hits++;
           }
+        }
+        // Form fields, comments and links are not part of the page's text.
+        for (const an of await page.getAnnotations()) {
+          if (an.subtype === "Popup") continue;
+          const words = [an.fieldValue, an.contentsObj?.str, an.titleObj?.str, an.alternativeText, an.url, an.unsafeUrl].flat().filter((v) => typeof v === "string");
+          if (!words.some((v) => { try { v += ` ${decodeURI(v)}`; } catch (_) { /* not an address */ } return v.toLowerCase().replace(/\s+/g, " ").includes(q); })) continue;
+          const [ax, ay, bx, by] = vp.convertToViewportRectangle(an.rect);
+          st.boxes.push({ page: i, x: Math.min(ax, bx) - 1, y: Math.min(ay, by) - 1, w: Math.max(4, Math.abs(bx - ax) + 2), h: Math.max(4, Math.abs(by - ay) + 2) });
+          hits++;
         }
       }
       paint();
@@ -317,7 +333,12 @@ const redactPdfTool = {
       // fonts and pictures they share are stored once.
       const all = o.all.input.checked, total = src.getPageCount(), kept = [];
       const marked = (i) => all || (st?.boxes || []).some((b) => b.page === i);
-      for (let i = 0; i < total; i++) { if (marked(i)) gutPage(src.getPage(i).node); else kept.push(i); }
+      const hidden = [];
+      for (let i = 0; i < total; i++) { if (marked(i)) hidden.push(...annotsOf(src.getPage(i)).map(([, d]) => d)); else kept.push(i); }
+      for (let i = 0; i < total; i++) if (marked(i)) gutPage(src.getPage(i).node);
+      emptyAnnots(src.context, hidden);
+      // Pages often share one list of pictures and text blocks: what only a redacted page shows must not come along.
+      if (kept.length && !tightenResources(src)) throw new Error("This PDF is built in a way that could leave hidden text inside. Tick “Turn every page into an image” and save again");
       const copies = new Map((await out.copyPages(src, kept)).map((p, k) => [kept[k], p]));
       progress?.start(doc.numPages);
       for (let i = 0; i < doc.numPages; i++) {

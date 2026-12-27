@@ -66,8 +66,11 @@ function cleanJpeg(b, { orientation = true } = {}) {
   const kinds = new Set();
   let gps = false, turned = false;
   let i = 2;
-  while (i + 4 <= b.length && b[i] === 0xff) {
+  while (i + 4 <= b.length) {
+    // Extra FF bytes may stand before a marker, and readers skip stray bytes between segments: so does this.
+    if (b[i] !== 0xff || b[i + 1] === 0xff || b[i + 1] === 0) { i++; continue; }
     const marker = b[i + 1];
+    if (marker === 0xd9) break;
     if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { parts.push(b.subarray(i, i + 2)); i += 2; continue; }
     if (marker === 0xda) break; // start of scan: the rest is image data
     const len = u16(b, i + 2);
@@ -86,7 +89,12 @@ function cleanJpeg(b, { orientation = true } = {}) {
     } else if (marker === 0xed) { kinds.add("IPTC"); drop = true; }
     else if (marker === 0xfe) { kinds.add("comment"); drop = true; }
     else if (marker === 0xe2 && ascii(11) !== "ICC_PROFILE") { kinds.add("embedded previews"); drop = true; } // MPF index of extra pictures
-    else if (marker >= 0xe0 && marker <= 0xef && marker !== 0xe0 && marker !== 0xe2 && marker !== 0xee) { kinds.add("app data"); drop = true; }
+    else if (marker === 0xe0) {
+      // the plain JFIF header stays, without the small picture it may hold; anything else here is a preview
+      if (ascii(4) !== "JFIF") { kinds.add("embedded previews"); drop = true; }
+      else if (len > 16) { const head = seg.slice(0, 18); head[2] = 0; head[3] = 16; head[16] = head[17] = 0; parts.push(head); kinds.add("embedded previews"); drop = true; }
+    } else if (marker === 0xeb && ascii(200).includes("c2pa")) { kinds.add("Content Credentials"); drop = true; }
+    else if (marker > 0xe0 && marker <= 0xef && marker !== 0xe2 && !(marker === 0xee && ascii(5) === "Adobe")) { kinds.add("app data"); drop = true; }
     // kept: APP0 JFIF, APP2 ICC colour profile, APP14 Adobe (needed for correct colours), and everything else
     if (!drop) parts.push(seg);
     i += 2 + len;
@@ -117,7 +125,10 @@ export function cleanImage(b) {
 }
 
 function cleanPng(b) {
-  const DROP = new Set(["tEXt", "zTXt", "iTXt", "eXIf", "tIME"]);
+  // Small-letter chunks are extras that a viewer may skip. Kept are the ones that change how the picture looks or moves;
+  // programs hide all sorts of things in their own ones, even the picture before it was edited.
+  const KEEP = new Set(["tRNS", "cHRM", "gAMA", "iCCP", "sBIT", "sRGB", "cICP", "mDCV", "cLLI", "bKGD", "hIST", "pHYs", "sPLT", "oFFs", "sTER", "acTL", "fcTL", "fdAT", "iDOT", "npTc"]);
+  const KIND = { eXIf: "EXIF", tIME: "timestamp", tEXt: "text", zTXt: "text", iTXt: "text", caBX: "Content Credentials" };
   const parts = [b.subarray(0, 8)];
   const kinds = new Set();
   let i = 8;
@@ -125,7 +136,7 @@ function cleanPng(b) {
     const len = ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0;
     const type = String.fromCharCode(b[i + 4], b[i + 5], b[i + 6], b[i + 7]);
     const chunk = b.subarray(i, i + 12 + len);
-    if (DROP.has(type)) kinds.add(type === "eXIf" ? "EXIF" : type === "tIME" ? "timestamp" : "text");
+    if (b[i + 4] & 0x20 && !KEEP.has(type)) kinds.add(KIND[type] || "app data");
     else parts.push(chunk);
     i += 12 + len;
     if (type === "IEND") break;
@@ -134,7 +145,7 @@ function cleanPng(b) {
 }
 
 function cleanWebp(b) {
-  const DROP = new Set(["EXIF", "XMP "]);
+  const KEEP = new Set(["VP8 ", "VP8L", "VP8X", "ALPH", "ANIM", "ANMF", "ICCP"]);
   const body = [];
   const kinds = new Set();
   let i = 12;
@@ -143,7 +154,7 @@ function cleanWebp(b) {
     const type = String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]);
     const len = u32le(b, i + 4);
     const chunk = b.slice(i, i + 8 + len + (len & 1));
-    if (DROP.has(type)) kinds.add(type.trim());
+    if (!KEEP.has(type)) kinds.add({ EXIF: "EXIF", "XMP ": "XMP", C2PA: "Content Credentials" }[type] || "app data");
     else { if (type === "VP8X") vp8x = chunk; body.push(chunk); }
     i += 8 + len + (len & 1);
   }
@@ -162,9 +173,11 @@ function cleanWebp(b) {
 function findExif(b) {
   if (b[0] === 0xff && b[1] === 0xd8) {
     let i = 2;
-    while (i + 4 <= b.length && b[i] === 0xff) {
+    while (i + 4 <= b.length) {
+      if (b[i] !== 0xff || b[i + 1] === 0xff || b[i + 1] === 0) { i++; continue; }
       const marker = b[i + 1];
-      if (marker === 0xda) break;
+      if (marker === 0xda || marker === 0xd9) break;
+      if (marker === 0xd8 || marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) { i += 2; continue; }
       const len = u16(b, i + 2);
       if (marker === 0xe1 && String.fromCharCode(...b.subarray(i + 4, i + 8)) === "Exif") return b.subarray(i + 10, i + 2 + len);
       i += 2 + len;

@@ -130,7 +130,8 @@ const facesTool = {
   hint: "Photos: JPG, PNG, WebP, HEIC. Group photos work too",
   runLabel: "Hide faces & download",
   renderOptions(root, files) {
-    const st = { i: 0, img: null, w: 0, h: 0, scale: 1, per: new Map() }; // per: File → { faces, off: Set, extra: [] }
+    // per: File → { faces, off: Set, extra: [], sens }. Boxes drawn by hand stay when another photo is added or removed.
+    const st = { i: 0, img: null, w: 0, h: 0, scale: 1, per: new Map([...(this.state?.per || [])].filter(([f]) => files.includes(f))) };
     this.state = st;
     const mode = select([["blur", "Blur"], ["pixelate", "Pixelate"], ["black", "Solid black"]], "blur");
     const strength = select([["light", "Light"], ["medium", "Medium"], ["strong", "Strong"]], "strong");
@@ -186,13 +187,14 @@ const facesTool = {
         ? t("{found} found, {hidden} hidden · click a box to keep that face, drag to hide more", { found: plural(p.faces.length, "face"), hidden: on })
         : t("No faces found · drag over anything you want to hide"));
     };
+    const entry = (file) => { if (!st.per.has(file)) st.per.set(file, { faces: [], off: new Set(), extra: [], sens: null }); return st.per.get(file); };
     const detect = async (file) => {
-      if (st.per.has(file)) return st.per.get(file);
+      const p = entry(file), level = sens.value;
+      if (p.sens === level) return p;
       const img = await loadImage(file);
       try {
-        const faces = await findFaces(img, Number(sens.value));
-        const p = { faces, off: new Set(), extra: [] };
-        st.per.set(file, p);
+        const faces = await findFaces(img, Number(level));
+        if (sens.value === level) Object.assign(p, { faces, off: new Set(), sens: level });
         return p;
       } finally { if (img.close) img.close(); }
     };
@@ -219,7 +221,7 @@ const facesTool = {
     mode.addEventListener("change", () => draw());
     strength.addEventListener("change", () => draw());
     pad.addEventListener("change", () => draw());
-    sens.addEventListener("change", () => { st.per.clear(); show(st.i).catch((err) => toast(err.message, "error")); });
+    sens.addEventListener("change", () => { show(st.i).catch((err) => toast(err.message, "error")); });
     show(0).catch((err) => { info.textContent = ""; toast(err.message, "error"); });
 
     let start = null;
@@ -229,9 +231,8 @@ const facesTool = {
     canvas.addEventListener("pointermove", (e) => { if (start) draw({ ...boxFrom(start, toSrc(e)), on: true }); });
     canvas.addEventListener("pointerup", (e) => {
       if (!start) return;
-      const p = st.per.get(files[st.i]);
+      const p = entry(files[st.i]);
       const b = boxFrom(start, toSrc(e)); start = null;
-      if (!p) return;
       if (b.w < 4 || b.h < 4) {
         // A click: a drawn box is removed, a found face is switched off or back on.
         const at = toSrc(e), inside = (x) => at.x >= x.x && at.x <= x.x + x.w && at.y >= x.y && at.y <= x.y + x.h;

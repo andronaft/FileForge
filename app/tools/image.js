@@ -692,6 +692,7 @@ export function applyRedactions(canvas, boxes, mode, strengthPct) {
       const t = makeCanvas(Math.ceil(w / px), Math.ceil(h / px));
       t.getContext("2d").drawImage(canvas, x, y, w, h, 0, 0, t.width, t.height);
       ctx.save(); ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(x, y, w, h); // on a transparent picture the squares are see-through: nothing sharp may stay under them
       ctx.drawImage(t, 0, 0, t.width, t.height, x, y, w, h);
       ctx.restore();
     } else {

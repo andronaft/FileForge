@@ -2,7 +2,7 @@
 // parts), and cleaned copies. The report never says "clean": it lists what was looked for and what was found.
 import { el, checkbox, formatBytes, baseName, plural, t } from "../util.js";
 import { exifRows, cleanImage } from "./metadata.js";
-import { loadPdf, stripMetadata, sweepPdf, infoRows } from "./pdf.js";
+import { loadPdf, stripMetadata, sweepPdf, infoRows, isJpegStream } from "./pdf.js";
 
 // ---- pure:start ---- Everything down to pure:end works on bytes and parsed packages, and is tested in node.
 
@@ -41,8 +41,10 @@ function sniff(b) {
 // ---------- pictures ----------
 
 function* jpegSegments(b) {
-  for (let i = 2; i + 4 <= b.length && b[i] === 0xff && b[i + 1] !== 0xda;) {
+  for (let i = 2; i + 4 <= b.length;) {
+    if (b[i] !== 0xff || b[i + 1] === 0xff || b[i + 1] === 0) { i++; continue; } // filler before a marker
     const m = b[i + 1];
+    if (m === 0xda || m === 0xd9) return;
     if (m === 0xd8 || m === 0x01 || (m >= 0xd0 && m <= 0xd7)) { i += 2; continue; }
     const len = (b[i + 2] << 8) | b[i + 3];
     yield [m, b.subarray(i + 4, i + 2 + len)];
@@ -154,6 +156,15 @@ function tailFinding(b, end) {
   })];
 }
 
+const PREVIEW_WHY = "A small copy of the picture kept inside the file. It can still show the photo as it was before cropping or editing.";
+/** What cleanImage() takes out besides the usual blocks: signed history and the data that programs keep for themselves. */
+function otherFindings(kinds) {
+  const out = [];
+  if (kinds.has("Content Credentials")) out.push(F("high", "c2pa", "Content Credentials", t("present"), { why: "A signed record of how the picture was made. It can name the author, the programs and the edits." }));
+  if (kinds.has("app data")) out.push(F("medium", "appdata", "Other embedded data", t("app data"), { why: "Data that a program keeps in the file for itself. Some programs store the picture as it was before editing there." }));
+  return out;
+}
+
 function inspectJpeg(b) {
   const out = [], size = jpegSize(b), c = cleanImage(b), last = c.parts[c.parts.length - 1];
   let tiff = null;
@@ -164,7 +175,8 @@ function inspectJpeg(b) {
     else if (m === 0xed) out.push(...iptcFindings(p, size));
     else if (m === 0xfe) out.push(F("info", "comment", "Comment", utf8(p)));
   }
-  if (c.kinds.has("app data")) out.push(F("info", "appdata", "Other embedded data", t("app data")));
+  if ([...jpegSegments(b)].some(([m, p]) => m === 0xe0 && (ascii(p, 0, 4) !== "JFIF" || p.length > 14))) out.push(F("medium", "jfif:thumb", "Embedded thumbnail", t("present"), { why: PREVIEW_WHY }));
+  out.push(...otherFindings(c.kinds));
   return [...exifFindings(b, tiff, size, c.gps), ...out, ...tailFinding(b, last.byteOffset - b.byteOffset + last.length)];
 }
 
@@ -186,7 +198,7 @@ function inspectPng(b) {
       else out.push(F(/author|artist|creator|copyright|owner|by-?line/i.test(key) ? "high" : "medium", `png:${key}`, "Text note", `${key}: ${text}`));
     }
   }
-  return [...exifFindings(b, tiff, null, false), ...out, ...(ended ? tailFinding(b, i) : [])];
+  return [...exifFindings(b, tiff, null, false), ...out, ...otherFindings(cleanImage(b).kinds), ...(ended ? tailFinding(b, i) : [])];
 }
 
 const webpEnd = (b) => Math.min(b.length, 8 + le32(b, 4) + (le32(b, 4) & 1));
@@ -199,7 +211,17 @@ function inspectWebp(b) {
     else if (type === "XMP ") out.push(...xmpFindings(utf8(d)));
     i += 8 + len + (len & 1);
   }
-  return [...exifFindings(b, tiff, null, false), ...out, ...tailFinding(b, end)];
+  return [...exifFindings(b, tiff, null, false), ...out, ...otherFindings(cleanImage(b.subarray(0, end)).kinds), ...tailFinding(b, end)];
+}
+
+/** One finding for all the photos inside a document: what they carry themselves. `files`: their bytes. */
+function pictureFindings(files) {
+  const found = files.map((b) => { try { const k = sniff(b); return k === "jpeg" ? inspectJpeg(b) : k === "png" ? inspectPng(b) : k === "webp" ? inspectWebp(b) : []; } catch (_) { return []; } })
+    .map((list) => list.filter((f) => f.sev !== "info")).filter((list) => list.length);
+  if (!found.length) return [];
+  const all = found.flat(), place = all.find((f) => f.label === "GPS location");
+  return [F(all.some((f) => f.sev === "high") ? "high" : "medium", "pictures", "Data inside pictures",
+    `${plural(found.length, "picture")} · ${place ? `${t("GPS location")} ${place.value}` : uniq(all.map((f) => t(f.label))).join(", ")}`, { why: "Photos placed in a document keep what the camera wrote into them." })];
 }
 
 // ---------- PDF ----------
@@ -267,6 +289,19 @@ function inspectPdfDoc(doc) {
   };
   for (const f of p.list(p.dict(doc.catalog.get(N("AcroForm")))?.get(N("Fields")))) walk(f);
   if (filled.length) out.push(F("info", "pdf:form", "Filled form fields", uniq(filled).join(", ") || plural(filled.length, "field"), MANUAL));
+  const photos = [];
+  let piece = 0, thumbs = 0;
+  for (const [, obj] of doc.context.enumerateIndirectObjects()) {
+    if (isJpegStream(obj)) photos.push(obj.contents);
+    const d = obj instanceof PDFLib.PDFStream ? obj.dict : obj instanceof PDFLib.PDFDict ? obj : null;
+    if (d?.has(N("PieceInfo"))) piece++;
+    if (d?.has(N("Thumb")) && p.kind(d, "Type") === "Page") thumbs++;
+  }
+  out.push(...pictureFindings(photos));
+  if (piece) out.push(F("medium", "pdf:piece", "Private data of other programs", t("present"), { why: "A design program can keep its own copy of the page here, with names and hidden parts." }));
+  if (thumbs) out.push(F("medium", "pdf:thumbs", "Page thumbnails", plural(thumbs, "page"), { why: "Small pictures of the pages. They may show an older version of the document." }));
+  const cut = doc.getPages().filter((page) => { const c = page.getCropBox(), m = page.getMediaBox(); return c.x - m.x > 1 || c.y - m.y > 1 || m.x + m.width - c.x - c.width > 1 || m.y + m.height - c.y - c.height > 1; }).length;
+  if (cut) out.push(F("medium", "pdf:cropped", "Cropped pages", plural(cut, "page"), { ...MANUAL, why: "What was cropped off is only hidden: anyone can bring it back." }));
   const off = p.list(p.dict(p.dict(doc.catalog.get(N("OCProperties")))?.get(N("D")))?.get(N("OFF")));
   if (off.length) out.push(F("high", "pdf:layers", "Hidden layers", uniq(off.map((r) => p.text(p.dict(r)?.get(N("Name"))))).join(", ") || plural(off.length, "layer"), MANUAL));
   return out;
@@ -335,6 +370,11 @@ async function ooxmlPaths(zip) {
   return { core: of("/core-properties", "docProps/core.xml"), app: of("/extended-properties", "docProps/app.xml"), custom: of("/custom-properties", "docProps/custom.xml"), thumb: of("/thumbnail", null) };
 }
 
+const MEDIA = /^(word|xl|ppt)\/media\/[^/]+$/, SETTINGS_RELS = "word/_rels/settings.xml.rels";
+const PATH_WHY = "The path usually contains the user name of the computer.";
+const FORMAT_CHANGES = ["rPrChange", "pPrChange", "tblPrChange", "tblPrExChange", "tblGridChange", "trPrChange", "tcPrChange", "sectPrChange", "numberingChange", "cellIns", "cellDel", "cellMerge"];
+const readable = (s) => { try { return decodeURI(s); } catch (_) { return s; } };
+
 /** { kind, findings } for a DOCX, XLSX or PPTX package opened with JSZip; null for any other ZIP. */
 async function inspectOoxml(zip) {
   const kind = zip.file("word/document.xml") ? "docx" : zip.file("xl/workbook.xml") ? "xlsx" : zip.file("ppt/presentation.xml") ? "pptx" : null;
@@ -358,10 +398,14 @@ async function inspectOoxml(zip) {
     out.push(F("medium", "prop:thumb", "Embedded thumbnail", formatBytes(b.length), { thumb: (b[0] === 0xff && b[1] === 0xd8) || b[0] === 0x89 ? b : null, why: "A small picture of the first page saved with the file. It may show an older version of the document." }));
   }
   if (zip.file(/vbaProject\.bin$/i).length) out.push(F("medium", "ooxml:macros", "Macros", t("present"), MANUAL));
+  out.push(...pictureFindings(await Promise.all(zip.file(MEDIA).map((f) => f.async("uint8array")))));
   if (kind === "docx") {
+    const template = tags(await read(SETTINGS_RELS), "Relationship").filter((a) => /\/attachedTemplate$/.test(a("Type") || "")).map((a) => a("Target") || "").filter((s) => /[\\/]/.test(s));
+    if (template.length) out.push(F("high", "docx:template", "Path of the template", template.map(readable).join(", "), { why: PATH_WHY }));
     const body = await parts(/^word\/(document|footnotes|endnotes|header\d*|footer\d*)\.xml$/), of = (...names) => body.flatMap((x) => names.flatMap((n) => tags(x, n)));
-    const ins = of("ins", "moveTo"), del = of("del", "moveFrom"), who = uniq([...ins, ...del].map((a) => a("author"))).join(", ");
-    if (ins.length + del.length) out.push(F("high", "docx:changes", "Tracked changes", t("inserted: {ins}, deleted: {del}", { ins: ins.length, del: del.length }) + (who ? ` · ${who}` : ""), { ...MANUAL, why: "Deleted text is still in the file: anyone can read it by showing the tracked changes." }));
+    const ins = of("ins", "moveTo"), del = of("del", "moveFrom"), format = of(...FORMAT_CHANGES);
+    const who = uniq([...ins, ...del, ...format].map((a) => a("author"))).join(", ");
+    if (ins.length + del.length + format.length) out.push(F("high", "docx:changes", "Tracked changes", t("inserted: {ins}, deleted: {del}, formatting: {format}", { ins: ins.length, del: del.length, format: format.length }) + (who ? ` · ${who}` : ""), { ...MANUAL, why: "Deleted text is still in the file: anyone can read it by showing the tracked changes." }));
     const hidden = of("vanish").filter((a) => !/^(0|false|off)$/.test(a("val") || "")).length;
     if (hidden) out.push(F("high", "docx:hidden", "Hidden text", plural(hidden, "fragment"), MANUAL));
     const notes = tags(await read("word/comments.xml"), "comment");
@@ -370,6 +414,8 @@ async function inspectOoxml(zip) {
     if (people) out.push(F("high", "docx:people", "People named in the file", people, MANUAL));
   } else if (kind === "xlsx") {
     const book = xml(await read("xl/workbook.xml"));
+    const folder = all(book, "absPath").map((e) => e.getAttribute("url")).filter(Boolean);
+    if (folder.length) out.push(F("high", "xlsx:path", "Folder on the author's computer", folder.join(", "), { why: PATH_WHY }));
     const hidden = all(book, "sheet").filter((e) => /hidden/i.test(e.getAttribute("state") || "")).map((e) => (e.getAttribute("state") === "veryHidden" ? t("{name} (very hidden)", { name: e.getAttribute("name") }) : e.getAttribute("name")));
     if (hidden.length) out.push(F("high", "xlsx:hidden", "Hidden sheets", hidden.join(", "), MANUAL));
     const links = (await parts(/^xl\/externalLinks\/_rels\/[^/]+\.rels$/)).flatMap((x) => tags(x, "Relationship").map((a) => a("Target")));
@@ -409,6 +455,18 @@ async function cleanOoxml(zip) {
     }
   });
   await edit(paths.app, (doc) => { for (const e of [...doc.documentElement.children]) if (APP.some(([tag]) => tag === e.localName)) e.textContent = e.localName === "TotalTime" ? "0" : ""; });
+  for (const f of zip.file(MEDIA)) {
+    const c = cleanImage(await f.async("uint8array"));
+    if (c?.kinds.size) zip.file(f.name, new Uint8Array(await new Blob(c.parts).arrayBuffer()));
+  }
+  const book = await (zip.file("xl/workbook.xml")?.async("string") ?? "");
+  if (/absPath/.test(book)) zip.file("xl/workbook.xml", book.replace(/(<(?:[\w.-]+:)?absPath\b[^>]*?\burl=)("[^"]*"|'[^']*')/g, '$1""'));
+  if (zip.file(SETTINGS_RELS)) {
+    const gone = [];
+    await edit(SETTINGS_RELS, (doc) => { for (const e of all(doc, "Relationship")) if (/\/attachedTemplate$/.test(e.getAttribute("Type") || "")) { gone.push(e.getAttribute("Id")); e.remove(); } });
+    const settings = await (zip.file("word/settings.xml")?.async("string") ?? "");
+    if (gone.length) zip.file("word/settings.xml", settings.replace(/<(?:[\w.-]+:)?attachedTemplate\b[^>]*?(?:\/>|>\s*<\/(?:[\w.-]+:)?attachedTemplate>)/g, ""));
+  }
   for (const path of [paths.custom, paths.thumb]) {
     if (!path || !zip.file(path)) continue;
     zip.remove(path);
@@ -449,12 +507,12 @@ const MAX_FILES = 20, MAX_BYTES = 300 * 1024 ** 2;
 const KIND_NAME = { jpeg: "JPEG photo", png: "PNG image", webp: "WebP image", pdf: "PDF document", docx: "Word document", xlsx: "Excel workbook", pptx: "PowerPoint presentation" };
 const CHECKED = {
   jpeg: "Location, date, camera, software and author in EXIF; the embedded thumbnail; XMP and IPTC notes; comments; data after the end of the picture (previews, the video of a motion photo).",
-  png: "Text notes, EXIF, XMP, the time of the last change, data after the end of the picture.",
+  png: "Text notes, EXIF, XMP, Content Credentials, data of other programs, the time of the last change, data after the end of the picture.",
   webp: "Location, date, camera, software and author in EXIF; the embedded thumbnail; XMP; data after the end of the picture.",
-  pdf: "Document properties and XMP, comments and highlights with their authors, filled form fields, attached files, scripts, hidden layers, earlier versions left by repeated saving.",
-  docx: "Document properties (author, company, template, dates, editing time), custom properties, the preview picture, comments, tracked changes, hidden text, the list of people.",
-  xlsx: "Document properties, custom properties, the preview picture, hidden and very hidden sheets, comments, links to other files.",
-  pptx: "Document properties, custom properties, the preview picture, speaker notes, hidden slides, comments.",
+  pdf: "Document properties and XMP, comments and highlights with their authors, filled form fields, attached files, scripts, hidden layers, cropped pages, data inside photos, page thumbnails, earlier versions left by repeated saving.",
+  docx: "Document properties (author, company, template, dates, editing time), custom properties, the preview picture, comments, tracked changes, hidden text, the list of people, the path of the template, data inside photos.",
+  xlsx: "Document properties, custom properties, the preview picture, hidden and very hidden sheets, comments, links to other files, the folder on the author's computer, data inside photos.",
+  pptx: "Document properties, custom properties, the preview picture, speaker notes, hidden slides, comments, data inside photos.",
 };
 const SEV_TITLE = { high: "Points to a person or a place, or is content the reader is not meant to see", medium: "Points to a device, a program or the history of the file", info: "For information" };
 const SEV_ORDER = { high: 0, medium: 1, info: 2 }, OFFICE = ["docx", "xlsx", "pptx"];

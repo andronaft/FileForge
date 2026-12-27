@@ -14,6 +14,17 @@
 
 ### Fixed
 
+- **Redact PDF** could leave the text of a covered page inside the file when the PDF keeps one list of pictures for all
+  its pages, or when a button on another page points at a form field of the covered page. Both are now removed, also in
+  Delete pages and Split PDF. If you redacted such a file earlier, redact the original again.
+- **Redact PDF**, Find & mark: the box now covers the word on turned pages and in long lines, and form fields, comments and
+  links are searched too.
+- **Redact image** and **Blur faces**, pixelation: on a transparent picture the original stayed readable under the squares.
+- **Blur faces** keeps the boxes you drew when you add another photo or change the sensitivity.
+- **Remove metadata** and **Privacy check** find more: Content Credentials, data that programs keep in PNG and WebP files,
+  old previews in JPEG, camera data and location in photos inside PDF, Word, Excel and PowerPoint files, PDF page
+  thumbnails, the folder path in Excel files and the template path in Word files.
+- **Crop PDF pages** and **Privacy check** say that a cropped-off part stays in the file.
 - **Repair PDF** now rebuilds a file that was cut off during the download. Before, a PDF without its last kilobyte was
   refused as too damaged, even with every page still in it. Pages that never arrived are still gone, and the result
   says when a font was in the missing part, so that some text cannot be shown.
