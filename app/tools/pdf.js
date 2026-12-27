@@ -395,7 +395,7 @@ async function renderPages(file, scale, indices, onPage, progress) {
     const pages = indices || Array.from({ length: doc.numPages }, (_, i) => i);
     progress?.start(pages.length);
     for (const i of pages) {
-      await progress?.tick(`page ${i + 1}`);
+      await progress?.tick(t("Page {n}", { n: i + 1 }));
       const page = await doc.getPage(i + 1);
       const base = page.getViewport({ scale: 1 });
       const viewport = page.getViewport({ scale });
@@ -1282,7 +1282,7 @@ const reorderTool = {
         p.tile.classList.toggle("removed", !!p.removed);
         p.tile.style.setProperty("--rot", `${p.rot}deg`);
         p.tile.classList.toggle("sideways", p.rot % 180 !== 0);
-        const was = files.length > 1 ? `${letter(p.file)}${p.i + 1}` : `was ${p.i + 1}`;
+        const was = files.length > 1 ? `${letter(p.file)}${p.i + 1}` : t("was {name}", { name: p.i + 1 });
         p.tile.querySelector(".page-n").textContent = p.removed ? was : files.length > 1 ? `${pos + 1} · ${was}` : `${pos + 1} (${was})`;
       });
       const live = st.pages.filter((p) => !p.removed).length;
@@ -1787,7 +1787,7 @@ async function pagesToPictures(file, marked, { dpi = 200, paint, progress, stuck
     const copies = new Map((await out.copyPages(src, kept)).map((p, k) => [kept[k], p]));
     progress?.start(doc.numPages);
     for (let i = 0; i < doc.numPages; i++) {
-      await progress?.tick(`page ${i + 1}`);
+      await progress?.tick(t("Page {n}", { n: i + 1 }));
       if (copies.has(i)) { out.addPage(copies.get(i)); continue; }
       const page = await doc.getPage(i + 1), base = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale });
       const canvas = document.createElement("canvas");
@@ -2033,7 +2033,7 @@ const extractImagesTool = {
     try {
       progress?.start(doc.numPages);
       for (let n = 1; n <= doc.numPages; n++) {
-        await progress?.tick(`page ${n}`);
+        await progress?.tick(t("Page {n}", { n }));
         const page = await doc.getPage(n);
         const ops = await page.getOperatorList();
         let k = 0;

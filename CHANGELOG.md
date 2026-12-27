@@ -27,7 +27,7 @@
 ### Fixed
 
 - **Add page numbers** writes the words in the language of the page: with the Ukrainian interface "Сторінка 1 з 10" used to
-  come out as "Page 1 of 10".
+  come out as "Page 1 of 10". **Organise pages** and the progress line are translated too.
 - **Redact PDF** could leave the text of a covered page inside the file when the PDF keeps one list of pictures for all
   its pages, or when a button on another page points at a form field of the covered page. Both are now removed, also in
   Delete pages and Split PDF. If you redacted such a file earlier, redact the original again.
