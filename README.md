@@ -18,6 +18,7 @@ Local-first file tools for the browser: crop, resize, rotate, compress and conve
 | **Edge** | [Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/hojhdldoiddehenhdplklgagemcopbea) |
 | **Firefox** | [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/fileforge-image-pdf-file-tools/) |
 | **Any browser, no install** | [zhukovskyi.space/tools/fileforge/app](https://zhukovskyi.space/tools/fileforge/app/) — installable as an app, works offline |
+| **iPhone** | [App Store](https://apps.apple.com/app/id6841749348): a separate app, not part of this repository. Passport photos, signed PDFs, ID copies. The first 5 results are free, then one purchase |
 
 After installing: click the toolbar icon or press **Alt+Shift+F**, right-click any image → **Edit image in FileForge**, or right-click a PDF link → **Open PDF in FileForge**.
 
