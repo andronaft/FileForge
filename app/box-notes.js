@@ -54,7 +54,7 @@ function boxes(b, from = 0, to = b.length) {
 async function topBoxes(blob) {
   const out = [];
   let i = 0;
-  while (i + 8 <= blob.size && out.length < 100000) {
+  while (i + 8 <= blob.size && out.length < 1000000) {
     const h = new Uint8Array(await blob.slice(i, i + 32).arrayBuffer());
     let size = u32(h, 0), head = 8;
     if (size === 1 && h.length >= 16) { size = u64(h, 8); head = 16; } else if (size === 0) size = blob.size - i;
@@ -86,8 +86,10 @@ const FIELD = {
   "©xyz": "place", "©mak": "make", "©mod": "model", "©swr": "software", "©too": "software", "©day": "date", "©nam": "title", "©ART": "author", "©aut": "author", "©cpy": "author", "©cmt": "comment", "©des": "comment", "©inf": "comment",
   auth: "author", cprt: "author", titl: "title", dscp: "comment", desc: "comment", manu: "make", modl: "model",
 };
-// Boxes in "udta" that a player uses: chapters, the kind of a track, where the window opens.
-const USEFUL = new Set(["chpl", "tagc", "tsel", "kind", "hnti", "hinf", "WLOC", "LOOP", "SelO", "AllF"]);
+// Boxes in "udta" that a player uses: chapters, the kind of a track, loudness, where the window opens.
+const USEFUL = new Set(["chpl", "tagc", "tsel", "kind", "hnti", "hinf", "WLOC", "LOOP", "SelO", "AllF", "ludt"]);
+// Notes that say how to play a video: slow motion, all frames. They stay.
+const PLAYBACK = /^com\.(android\.capture\.fps|apple\.quicktime\.full-frame-rate-playback-intent)$/;
 // Tracks that a phone, drone or action camera adds next to the picture have the handler "meta"; these formats are such
 // whatever the handler says.
 const SENSOR = new Set(["gpmd", "camm", "mebx", "djmd", "dbgi", "rtmd", "mett", "metx", "urim"]);
@@ -123,6 +125,7 @@ function readMoov(b) {
   const values = (list, keys) => { // "ilst": one box per note, with the text in "data" boxes
     for (const x of boxes(b, list.body, list.end)) {
       const key = keys?.[u32(b, x.at + 4) - 1] ?? x.type;
+      if (PLAYBACK.test(key) || x.type === "free") continue;
       const data = boxes(b, x.body, x.end).filter((d) => d.type === "data" && d.end - d.body >= 8)[0];
       const isText = data && u32(b, data.body) === 1, field = keys ? keyField(key) : FIELD[x.type] || "other";
       if (isText) say(field, text(b.subarray(data.body + 8, data.end)), key); else others.add(key);
@@ -136,6 +139,12 @@ function readMoov(b) {
     let named = null;
     if (keys) { named = []; for (let i = keys.body + 8; i + 8 <= keys.end;) { const n = u32(b, i); if (n < 8 || i + n > keys.end) break; named.push(text(b.subarray(i + 8, i + n))); i += n; } }
     if (list) values(list, named);
+    const items = named && list ? boxes(b, list.body, list.end) : [], stays = (k) => PLAYBACK.test(named[u32(b, k.at + 4) - 1] ?? "");
+    if (items.some(stays)) { // the other notes go one by one
+      for (const k of items) if (k.type !== "free" && !stays(k)) wipe(k);
+      for (const k of kids) if (!["hdlr", "keys", "ilst", "free"].includes(k.type)) { others.add(k.type); wipe(k); }
+      return;
+    }
     if (kids.some((k) => k.type !== "hdlr" && (k.type !== "free" || !blank(b.subarray(k.body, k.end)))) || !kids.length && !blank(b.subarray(x.body, x.end))) { if (!list) others.add("meta"); wipe(x); }
   };
   const udta = (x, inTrack) => {
@@ -164,6 +173,7 @@ function readMoov(b) {
   };
   const special = (x) => { // "uuid": XMP and Content Credentials go, the rest is unknown
     const id = uuidOf(b.subarray(x.body, x.body + 16));
+    if (id === SPHERE_UUID) return;
     if (id === XMP_UUID) xmp += text(b.subarray(x.body + 16, x.end)); else if (id === C2PA_UUID) others.add("Content Credentials"); else { left.add("uuid"); return; }
     wipe(x);
   };
@@ -181,7 +191,7 @@ function readMoov(b) {
   for (const x of tracks) {
     let id = 0;
     for (const k of inside(x)) {
-      if (k.type === "udta") udta(k, true); else if (k.type === "meta") meta(k);
+      if (k.type === "udta") udta(k, true); else if (k.type === "meta") meta(k); else if (k.type === "uuid") special(k);
       else if (k.type === "tkhd") { id = u32(b, k.body + (b[k.body] === 1 ? 20 : 12)); times(k); }
     }
     const mdia = child(x, "mdia");
@@ -202,7 +212,22 @@ function readMoov(b) {
 }
 
 const XMP_UUID = "be7acfcb97a942e89c71999491e3afac", C2PA_UUID = "d8fec3d61b0e483c92975828877ec481";
+const SPHERE_UUID = "ffcc8263f8554a938814587a02521fdd"; // says that a video is a 360° one
 const uuidOf = (b) => [...b].map((v) => v.toString(16).padStart(2, "0")).join("");
+
+/** Where the pictures and the sound of a video start, by its index: a list of offsets in the file. `b` is a whole "moov". */
+function chunkOffsets(b) {
+  const out = [];
+  const walk = (from, to) => {
+    for (const x of boxes(b, from, to)) {
+      if (["moov", "trak", "mdia", "minf", "stbl"].includes(x.type)) walk(x.body, x.end);
+      else if (x.type === "stco") for (let i = x.body + 8; i + 4 <= x.end; i += 4) out.push(u32(b, i));
+      else if (x.type === "co64") for (let i = x.body + 8; i + 8 <= x.end; i += 8) out.push(u64(b, i));
+    }
+  };
+  walk(0, b.length);
+  return out;
+}
 
 /** All that readMoov finds in the boxes of a file, with the patches at offsets of the file, and what lies between them. */
 async function scan(blob, top, still) {
@@ -215,6 +240,7 @@ async function scan(blob, top, still) {
     for (const [at, bytes] of x.patches) r.patches.push([at + shift, bytes]);
   };
   const read = async (from, to) => new Uint8Array(await blob.slice(from, to).arrayBuffer());
+  let starts = null;
   for (const x of top) {
     const size = x.end - x.at;
     if (!TOP.has(x.type)) { add(r.left, [x.type]); continue; }
@@ -226,7 +252,10 @@ async function scan(blob, top, still) {
     } else if (x.type === "moov" || x.type === "moof") merge(readMoov(await read(x.at, x.end)), x.at);
     else if (x.type === "free" || x.type === "skip") {
       const b = await read(x.body, x.end);
-      if (!blank(b)) { add(r.others, [x.type]); r.patches.push([x.body, new Uint8Array(b.length)]); }
+      if (blank(b)) continue;
+      if (!starts) { starts = []; for (const m of top) if (m.type === "moov" && m.end - m.at <= MAX_HEAD) starts = starts.concat(chunkOffsets(await read(m.at, m.end))); }
+      if (starts.some((at) => at >= x.body && at < x.end)) add(r.left, [x.type]); // called empty, but the video is in it
+      else { add(r.others, [x.type]); r.patches.push([x.body, new Uint8Array(b.length)]); }
     } else if (x.type === "meta") { add(r.others, ["meta"]); r.patches.push([x.at + 4, freed(x, x.head)]); } // the XML of Sony cameras
     else {
       const id = uuidOf(x.head.subarray(x.body - x.at, x.body - x.at + 16));

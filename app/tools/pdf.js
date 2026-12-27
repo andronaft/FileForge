@@ -1629,6 +1629,90 @@ const pdfToTextTool = {
 
 const MM = 72 / 25.4;
 
+const times = (m, n) => [m[0] * n[0] + m[1] * n[2], m[0] * n[1] + m[1] * n[3], m[2] * n[0] + m[3] * n[2], m[2] * n[1] + m[3] * n[3], m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5]];
+/** The box around a box [x0, y0, x1, y1] after the matrix `m`. */
+const around = (b, m) => {
+  const xs = [], ys = [];
+  for (const x of [b[0], b[2]]) for (const y of [b[1], b[3]]) { xs.push(x * m[0] + y * m[2] + m[4]); ys.push(x * m[1] + y * m[3] + m[5]); }
+  return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+};
+const common = (a, b) => [Math.max(a[0], b[0]), Math.max(a[1], b[1]), Math.min(a[2], b[2]), Math.min(a[3], b[3])];
+const back = (m) => { const d = m[0] * m[3] - m[1] * m[2]; return Math.abs(d) < 1e-12 ? null : [m[3] / d, -m[1] / d, -m[2] / d, m[0] / d, (m[2] * m[5] - m[3] * m[4]) / d, (m[1] * m[4] - m[0] * m[5]) / d]; };
+
+/** What a content stream draws by name: [[name, matrix]]. */
+function drawCalls(text) {
+  const out = [], stack = [];
+  let m = [1, 0, 0, 1, 0, 0], args = [], name = "";
+  const word = /[^\s()<>[\]{}/%]+|\/[^\s()<>[\]{}/%]*|[()<>[\]{}%]/g;
+  for (let k; (k = word.exec(text));) {
+    const w = k[0], c = w[0];
+    if (c === "(") { // a string, which may hold anything
+      let i = word.lastIndex;
+      for (let depth = 1; i < text.length && depth; i++) { const ch = text[i]; if (ch === "\\") i++; else if (ch === "(") depth++; else if (ch === ")") depth--; }
+      word.lastIndex = i; args = [];
+    } else if (c === "%") { const i = text.slice(word.lastIndex).search(/[\r\n]/); if (i < 0) break; word.lastIndex += i; }
+    else if (c === "/") name = w.slice(1);
+    else if (/^[-+.\d]/.test(w)) args.push(parseFloat(w));
+    else {
+      if (w === "q") stack.push(m); else if (w === "Q") m = stack.pop() || m;
+      else if (w === "cm") { const v = args.slice(-6); if (v.length === 6 && v.every(Number.isFinite)) m = times(v, m); }
+      else if (w === "Do") out.push([name, m]);
+      else if (w === "ID") { const end = /\sEI(?=\s|$)/g; end.lastIndex = word.lastIndex; const e = end.exec(text); if (!e) break; word.lastIndex = end.lastIndex; }
+      args = [];
+    }
+  }
+  return out;
+}
+
+/**
+ * The Form XObjects that several pages draw, page by page: Map of the form to { size, big, parts }. `parts` are the pieces
+ * of it that the page shows, in the form's own units, or null when that can't be read; `big`: it is bigger than the page.
+ */
+function sharedForms(doc, pages) {
+  const ctx = doc.context, dict = (o, key) => ctx.lookup(ctx.lookup(o)?.get?.(N(key)));
+  const numbers = (o, n) => { const a = ctx.lookup(o), v = a instanceof PDFArray ? a.asArray().map((k) => ctx.lookup(k)?.asNumber?.()) : []; return v.length === n && v.every(Number.isFinite) ? v : null; };
+  const isForm = (x) => x instanceof PDFStream && x.dict.get(N("Subtype")) === N("Form");
+  const count = new Map(), listed = pages.map((page) => {
+    const seen = new Set(), walk = (resources) => {
+      const list = dict(resources, "XObject");
+      if (list instanceof PDFDict) for (const [, ref] of list.entries()) { const x = ctx.lookup(ref); if (isForm(x) && !seen.has(x)) { seen.add(x); walk(x.dict.get(N("Resources"))); } }
+    };
+    walk(page.node.Resources());
+    for (const x of seen) count.set(x, (count.get(x) || 0) + 1);
+    return seen;
+  });
+  const calls = new Map(), callsOf = (x) => { if (!calls.has(x)) { const text = contentText(x); calls.set(x, text == null ? null : drawCalls(text)); } return calls.get(x); };
+  return pages.map((page, i) => {
+    const mine = [...listed[i]].filter((x) => count.get(x) > 1), out = new Map();
+    if (!mine.length) return out;
+    const v = visibleBox(page), view = [v.x, v.y, v.x + v.width, v.y + v.height], parts = new Map();
+    let budget = 20000, known = true;
+    const draw = (list, resources, m, seen, depth) => {
+      if (!list || depth > 12) { known = false; return; }
+      const objects = dict(resources, "XObject");
+      for (const [name, at] of list) {
+        const x = objects instanceof PDFDict ? ctx.lookup(objects.get(PDFName.of(name)) ?? objects.get(N(name))) : null;
+        if (!isForm(x)) continue;
+        if (!budget--) { known = false; return; }
+        const box = numbers(x.dict.get(N("BBox")), 4), own = numbers(x.dict.get(N("Matrix")), 6) || [1, 0, 0, 1, 0, 0], all = times(own, times(at, m)), undo = back(all);
+        if (!box || !undo) continue;
+        const flat = [Math.min(box[0], box[2]), Math.min(box[1], box[3]), Math.max(box[0], box[2]), Math.max(box[1], box[3])];
+        const shown = common(seen, around(flat, all));
+        if (shown[0] >= shown[2] || shown[1] >= shown[3]) continue;
+        if (count.get(x) > 1) { if (!parts.has(x)) parts.set(x, []); parts.get(x).push(common(flat, around(shown, undo))); }
+        draw(callsOf(x), x.dict.get(N("Resources")) ?? resources, all, shown, depth + 1);
+      }
+    };
+    const c = ctx.lookup(page.node.get(N("Contents"))), texts = (c instanceof PDFArray ? c.asArray().map((x) => ctx.lookup(x)) : [c]).filter((x) => x instanceof PDFStream).map(contentText);
+    if (texts.includes(null)) known = false; else draw(drawCalls(texts.join("\n")), page.node.Resources(), [1, 0, 0, 1, 0, 0], view, 0);
+    for (const x of mine) {
+      const b = numbers(x.dict.get(N("BBox")), 4) || [0, 0, 0, 0], size = [Math.abs(b[2] - b[0]), Math.abs(b[3] - b[1])];
+      out.set(x, { size, big: size[0] > v.width * 1.02 || size[1] > v.height * 1.02, parts: known ? parts.get(x) || [] : null });
+    }
+    return out;
+  });
+}
+
 /**
  * `picked` (page indices) plus every page that draws from the same content as one of them: a page listed twice, or a
  * scanned spread shown as two pages, each cropped to its half. Copied as it is, such a page would carry the other's text.
@@ -1638,28 +1722,25 @@ function withTwins(doc, picked) {
   const plain = new Map(); // streams with nothing but "q", "Q", a matrix and a clipping box are often shared and show nothing
   const shows = (s) => { if (!plain.has(s)) { const text = contentText(s); plain.set(s, text != null && /^[\s\d.+-]*(?:(?:q|Q|cm|re|W\*?|n)[\s\d.+-]*)*$/.test(text)); } return !plain.get(s); };
   const drawn = pages.map(({ node }) => { const c = ctx.lookup(node.get(N("Contents"))); return new Set([node, ...(c instanceof PDFArray ? c.asArray().map((x) => ctx.lookup(x)) : [c]).filter((x) => x instanceof PDFStream)]); });
-  // The same spread may also be one Form XObject drawn on both pages. A letterhead is shared too, but it fits its page.
-  pages.forEach((page, i) => {
-    const box = visibleBox(page), seen = new Set();
-    const forms = (resources) => {
-      const list = ctx.lookup(ctx.lookup(resources)?.get?.(N("XObject")));
-      if (list instanceof PDFDict) for (const [, ref] of list.entries()) {
-        const x = ctx.lookup(ref);
-        if (!(x instanceof PDFStream) || seen.has(x) || x.dict.get(N("Subtype")) !== N("Form")) continue;
-        seen.add(x);
-        const b = ctx.lookup(x.dict.get(N("BBox"))), v = b instanceof PDFArray ? b.asArray().map((k) => ctx.lookup(k)?.asNumber?.() ?? 0) : [];
-        if (Math.abs(v[2] - v[0]) > box.width * 1.02 || Math.abs(v[3] - v[1]) > box.height * 1.02) drawn[i].add(x);
-        forms(x.dict.get(N("Resources")));
-      }
-    };
-    forms(page.node.Resources());
-  });
   const used = new Set();
   const take = (i) => { for (const x of drawn[i]) used.add(x); };
   for (const i of all) take(i);
+  // The same spread may also be one Form XObject drawn on both pages. A letterhead is shared too, but shows the same part
+  // of itself on each of them: a page is a twin when a form shows there less than it does on a picked page.
+  const forms = sharedForms(doc, pages);
+  const hides = (i, j) => [...forms[i]].some(([x, here]) => {
+    const there = forms[j].get(x);
+    if (!there || there.parts?.length === 0) return false; // listed on that page, not drawn
+    const [w, h] = here.size, inside = (a, b) => b[0] <= a[0] + w * 0.02 && b[1] <= a[1] + h * 0.02 && b[2] >= a[2] - w * 0.02 && b[3] >= a[3] - h * 0.02;
+    if (!here.parts || !there.parts) return here.big || there.big; // where it is drawn is not known
+    return here.parts.some((a) => !there.parts.some((b) => inside(a, b)));
+  });
   for (let grew = true; grew;) {
     grew = false;
-    drawn.forEach((parts, i) => { if (!all.has(i) && [...parts].some((x) => used.has(x) && (!(x instanceof PDFStream) || shows(x)))) { all.add(i); take(i); grew = true; } });
+    drawn.forEach((parts, j) => {
+      if (all.has(j) || (![...parts].some((x) => used.has(x) && (!(x instanceof PDFStream) || shows(x))) && !(forms[j].size && [...picked].some((i) => hides(i, j))))) return;
+      all.add(j); take(j); grew = true;
+    });
   }
   return all;
 }

@@ -459,21 +459,28 @@ async function inspectOoxml(zip) {
   return { kind, findings: out };
 }
 
-/** Rows and columns of a worksheet that are hidden and hold something: { rows: number, columns: [letters] }. */
+/** Rows and columns of a worksheet that are hidden (or have no height or width) and hold something: { rows: number, columns: [letters] }. */
 function hiddenCells(sheet) {
-  const HIDDEN = /\shidden="(?:1|true)"/, number = (letters) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
-  const attr = (tag, name) => Number(new RegExp(`\\s${name}="(\\d+)"`).exec(tag)?.[1]);
-  const ranges = [...sheet.slice(0, sheet.indexOf("sheetData")).matchAll(/<(?:\w+:)?col\s[^>]*>/g)].filter(([x]) => HIDDEN.test(x)).map(([x]) => [attr(x, "min"), attr(x, "max")]);
-  let rows = 0;
-  const columns = new Set();
-  // A tag that closes itself is an empty row or cell. The sheet can be long, so this is one pass over its tags.
-  for (const [x, , kind] of sheet.matchAll(/<(\w+:)?(row|c)(?=[\s>])[^>]*[^/]>/g)) {
-    if (kind === "row") { if (HIDDEN.test(x)) rows++; continue; }
-    if (!ranges.length) continue;
-    const letters = /\sr="([A-Z]+)\d+"/.exec(x)?.[1], n = letters && number(letters);
-    if (n && !columns.has(letters) && ranges.some(([a, b]) => n >= a && n <= b)) columns.add(letters);
+  const attr = (tag, name) => { const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(tag); return m ? m[1] ?? m[2] : null; };
+  const yes = (v) => v === "1" || v === "true", none = (v) => v !== null && Number(v) === 0;
+  const number = (letters) => [...letters].reduce((n, c) => n * 26 + c.charCodeAt(0) - 64, 0);
+  const letters = (n) => { let s = ""; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+  const LAST = 16384, veiled = new Uint8Array(LAST + 1), found = new Set(); // Excel has 16384 columns
+  let any = false, rows = 0, hidden = false, counted = false, column = 0;
+  const start = sheet.search(/<(?:\w+:)?sheetData[\s>/]/);
+  for (const [x] of sheet.slice(0, Math.max(start, 0)).matchAll(/<(?:\w+:)?col\s[^<>]*>/g)) {
+    if (!yes(attr(x, "hidden")) && !none(attr(x, "width"))) continue;
+    const from = Math.max(1, Number(attr(x, "min")) || 1), to = Math.min(LAST, Number(attr(x, "max")) || from);
+    if (from <= to) { veiled.fill(1, from, to + 1); any = true; }
   }
-  return { rows, columns: [...columns] };
+  // One pass over the tags, because a sheet can be long: a row, a cell, and a value, a formula or a text in the cell.
+  for (const [x, kind] of sheet.matchAll(/<(?:\w+:)?(row|c|v|f|is)(?=[\s>/])[^<>]*>/g)) {
+    if (kind === "row") { hidden = yes(attr(x, "hidden")) || none(attr(x, "ht")); counted = false; column = 0; continue; }
+    if (kind === "c") { if (any) { const at = /^[A-Z]{1,3}/.exec(attr(x, "r") || ""); column = at ? number(at[0]) : column + 1; } continue; } // a cell without an address is the next one
+    if (hidden && !counted) { rows++; counted = true; }
+    if (any && column <= LAST && veiled[column]) found.add(column);
+  }
+  return { rows, columns: [...found].sort((a, b) => a - b).map(letters) };
 }
 
 /** Empties the property parts in place. Comments, tracked changes and hidden parts are document content and stay. */

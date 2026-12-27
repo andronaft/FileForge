@@ -104,3 +104,23 @@ test("a HEIC photo: the video of a motion photo, notes inside the index, shared 
   const broken = await readHeic(photo(box("iloc", n32(0), 0, 0, n16(1), n16(1), n16(0), n16(65535))));
   assert.ok(broken.elsewhere);
 });
+
+test("how to play a video stays: loudness, slow motion, 360 degrees", async () => {
+  const uuid = (hex) => Uint8Array.from(hex.match(/../g), (h) => parseInt(h, 16));
+  const item = (i, v) => { const data = box("data", n32(1), n32(0), v); return bytes(n32(data.length + 8), n32(i), data); };
+  const meta = box("meta", box("hdlr", n32(0), n32(0), "mdta", n32(0), n32(0), n32(0), 0), box("keys", n32(0), n32(2), box("mdta", "com.android.capture.fps"), box("mdta", "com.apple.quicktime.model")), box("ilst", item(1, "240."), item(2, "TestCam")));
+  const more = [box("udta", box("ludt", "loud")), box("uuid", uuid("ffcc8263f8554a938814587a02521fdd"), "sphere"), box("uuid", uuid("be7acfcb97a942e89c71999491e3afac"), "<x>Anna</x>")];
+  const file = film(box("moov", track(1, "vide", "avc1", ...more), meta)), r = await readVideo(file), copy = cleaned(file, r), text = latin(await all(copy)), again = await readVideo(copy);
+  assert.deepEqual([r.notes.model, r.left, r.xmp], [["TestCam"], [], "<x>Anna</x>"]);
+  for (const kept of ["240.", "loud", "sphere"]) assert.ok(text.includes(kept), kept);
+  assert.ok(!text.includes("TestCam") && !text.includes("Anna"));
+  assert.deepEqual([again.notes, again.others, again.patches], [{}, [], []]);
+});
+
+test("empty space is cleared, unless the video is in it", async () => {
+  const start = box("ftyp", "isom", n32(0)), moov = (at) => box("moov", box("trak", box("mdia", box("minf", box("stbl", box("stco", n32(0), n32(1), n32(at)))))));
+  const used = new Blob([start, box("free", "picture"), moov(start.length + 8)]), old = new Blob([start, box("free", "old notes"), box("mdat", "picture"), moov(start.length + 25)]);
+  const a = await readVideo(used), b = await readVideo(old);
+  assert.deepEqual([a.patches, a.left], [[], ["free"]]);
+  assert.ok(!latin(await all(cleaned(old, b))).includes("old notes"));
+});

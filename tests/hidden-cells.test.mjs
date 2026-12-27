@@ -17,6 +17,18 @@ test("hidden rows and columns count only when they hold something", () => {
   assert.deepEqual(hiddenCells(sheet('<col min="1" max="2" width="9"/>', "<row r=\"1\"><c r=\"A1\"><v>1</v></c></row>")), { rows: 0, columns: [] });
 });
 
+test("other ways to write the same", () => {
+  assert.deepEqual(hiddenCells(sheet("<col min='2' max='2' hidden='1'/><col min='4' max='4' width='0'/>", "<row><c><v>1</v></c><c><v>2</v></c><c/><c t='inlineStr'><is><t>x</t></is></c></row><row ht='0'><c><f>A1</f></c></row>")), { rows: 1, columns: ["B", "D"] });
+  assert.deepEqual(hiddenCells(sheet('<col min="2" max="2" hidden="1"/>', '<row r="1" hidden="1"><c r="A1" s="1"/><c r="B1" s="1"></c></row>')), { rows: 0, columns: [] }); // only formatting
+});
+
+test("a damaged sheet does not hang", () => {
+  const from = performance.now();
+  hiddenCells(sheet('<col min="2" max="2" hidden="1"/>', "<c ".repeat(100000)));
+  hiddenCells(sheet('<col min="1" max="16384" hidden="1"/>'.repeat(3000), '<row r="1"><c r="A1"><v>1</v></c></row>'));
+  assert.ok(performance.now() - from < 3000);
+});
+
 test("a long sheet is read quickly", () => {
   const rows = Array.from({ length: 200000 }, (_, i) => `<row r="${i + 1}"><c r="A${i + 1}"><v>1</v></c><c r="B${i + 1}"><v>2</v></c></row>`).join("");
   const from = performance.now();

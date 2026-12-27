@@ -46,6 +46,22 @@ test("pages that draw the same content are rebuilt together, a shared q or Q doe
   assert.deepEqual([...withTwins(doc, new Set([0]))], [0, 1]);
 });
 
+test("a spread drawn as one form on two pages is rebuilt on both, a letterhead only where it was picked", async () => {
+  const make2 = async (size, form, places) => {
+    const from = await PDFDocument.create(); from.addPage(form).drawText("Shared", { x: 40, y: 40, font: await from.embedFont(StandardFonts.Helvetica) });
+    const doc = await PDFDocument.create(), [shared] = await doc.embedPdf(await from.save());
+    for (const [x, y, scale] of places) doc.addPage(size).drawPage(shared, { x, y, xScale: scale, yScale: scale });
+    return again(doc);
+  };
+  const twins = (doc) => [...withTwins(doc, new Set([0]))].sort();
+  assert.deepEqual(twins(await make2([600, 800], [1200, 800], [[0, 0, 1], [-600, 0, 1], [0, 0, 1]])), [0, 1]);
+  assert.deepEqual(twins(await make2([600, 800], [617, 817], [[-8.5, -8.5, 1], [-8.5, -8.5, 1]])), [0]); // with bleed
+  assert.deepEqual(twins(await make2([600, 800], [1000, 400], [[50, 700, 0.1], [450, 20, 0.1]])), [0]); // a logo
+  const doc = await make2([600, 800], [1200, 800], [[0, 0, 1], [0, 0, 1]]); // the second page lists the form but does not draw it
+  doc.getPage(1).node.set(N("Contents"), doc.context.register(doc.context.stream("(a \\) /X Do) Tj q Q")));
+  assert.deepEqual(twins(doc), [0]);
+});
+
 test("the view is the crop box within the page, whichever way its corners are written", async () => {
   const doc = await make(["x"]), page = doc.getPage(0), size = () => { const { width, height, box } = pageView(page); return [box.x, box.y, width, height]; };
   page.node.set(N("CropBox"), doc.context.obj([-600, 0, 600, 800]));
