@@ -413,6 +413,10 @@ async function inspectOoxml(zip) {
   }
   if (zip.file(/vbaProject\.bin$/i).length) out.push(F("medium", "ooxml:macros", "Macros", t("present"), MANUAL));
   out.push(...pictureFindings(await Promise.all(zip.file(MEDIA).map((f) => f.async("uint8array")))));
+  // srcRect says how much of each side is cut off, in thousandths of a percent. An empty one or a negative number hides nothing.
+  const drawn = await parts(/^(word\/(document|footnotes|endnotes|header\d*|footer\d*)|xl\/drawings\/[^/]+|ppt\/(slides|slideLayouts|slideMasters|notesSlides)\/[^/]+)\.xml$/);
+  const cut = drawn.flatMap((x) => (x.includes("srcRect") ? tags(x, "srcRect") : [])).filter((a) => ["l", "t", "r", "b"].some((side) => { const v = a(side) || ""; return parseFloat(v) >= (v.endsWith("%") ? 0.5 : 500); })).length;
+  if (cut) out.push(F("medium", "ooxml:cropped", "Cropped pictures", plural(cut, "picture"), { ...MANUAL, why: "The cut-off part is still in the file. To remove it, select the picture in Word, Excel or PowerPoint, choose Picture Format, Compress Pictures, and leave “Delete cropped areas of pictures” ticked." }));
   if (kind === "docx") {
     const template = tags(await read(SETTINGS_RELS), "Relationship").filter((a) => /\/attachedTemplate$/.test(a("Type") || "")).map((a) => a("Target") || "").filter((s) => /[\\/]/.test(s));
     if (template.length) out.push(F("high", "docx:template", "Path of the template", template.map(readable).join(", "), { why: PATH_WHY }));
@@ -524,9 +528,9 @@ const CHECKED = {
   png: "Text notes, EXIF, XMP, Content Credentials, data of other programs, the time of the last change, data after the end of the picture.",
   webp: "Location, date, camera, software and author in EXIF; the embedded thumbnail; XMP; data after the end of the picture.",
   pdf: "Document properties and XMP, comments and highlights with their authors, filled form fields, attached files, scripts, hidden layers, cropped pages, pictures left from deleted pages, data inside photos, page thumbnails, earlier versions left by repeated saving.",
-  docx: "Document properties (author, company, template, dates, editing time), custom properties, the preview picture, comments, tracked changes, hidden text, the list of people, the path of the template, data inside photos.",
-  xlsx: "Document properties, custom properties, the preview picture, hidden and very hidden sheets, comments, links to other files, the folder on the author's computer, data inside photos.",
-  pptx: "Document properties, custom properties, the preview picture, speaker notes, hidden slides, comments, data inside photos.",
+  docx: "Document properties (author, company, template, dates, editing time), custom properties, the preview picture, comments, tracked changes, hidden text, the list of people, the path of the template, cropped pictures, data inside photos.",
+  xlsx: "Document properties, custom properties, the preview picture, hidden and very hidden sheets, comments, links to other files, the folder on the author's computer, cropped pictures, data inside photos.",
+  pptx: "Document properties, custom properties, the preview picture, speaker notes, hidden slides, comments, cropped pictures, data inside photos.",
 };
 const SEV_TITLE = { high: "Points to a person or a place, or is content the reader is not meant to see", medium: "Points to a device, a program or the history of the file", info: "For information" };
 const SEV_ORDER = { high: 0, medium: 1, info: 2 }, OFFICE = ["docx", "xlsx", "pptx"];

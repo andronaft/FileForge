@@ -12,7 +12,8 @@
   repeating headers are counted once, and words cut by a hyphen are put together. The report is a plain text file with
   `[-removed-]` and `{+added+}` words.
 - **Privacy check** finds pictures and text that are in a PDF but on none of its pages. They often stay after a page was
-  deleted in another program. The clean copy does not have them.
+  deleted in another program. The clean copy does not have them. In Word, Excel and PowerPoint files it also tells you
+  about cropped pictures: the cut-off part stays in the file until you delete it in Office.
 - **Crop PDF** can remove the cut-off part for good. Without the new box it is only hidden, as in most programs, and
   anyone can bring it back. With it, cropped pages are saved as pictures of what is left.
 
