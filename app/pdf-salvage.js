@@ -2,6 +2,7 @@
 // link to the document root, so without them readers give up even when every page is there. This scans the bytes for
 // complete objects, unpacks object streams, and writes a new file with its own page tree over the pages that survived.
 // No DOM and no libraries, so the tests can run it in Node.
+import { inflate } from "./pdf-pixels.js";
 
 const latin1 = (bytes) => {
   let s = "";
@@ -9,17 +10,6 @@ const latin1 = (bytes) => {
   return s;
 };
 const toBytes = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
-
-async function inflate(bytes) {
-  const out = [];
-  const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    out.push(value);
-  }
-  return new Uint8Array(await new Blob(out).arrayBuffer());
-}
 
 /** The dictionary of an object: everything before its stream, if it has one. */
 const dictOf = (body) => {

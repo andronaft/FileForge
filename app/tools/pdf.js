@@ -5,6 +5,7 @@ import { getLang } from "../i18n.js";
 import { qpdf, qpdfMessage, pdfLock, decryptPdf, PdfPasswordError } from "../qpdf.js";
 import { toBrowserImage } from "../heic.js";
 import { bareJpeg } from "./metadata.js";
+import { inflate, unpredict, toRgba } from "../pdf-pixels.js";
 
 const { PDFDocument, PDFDict, PDFName, PDFRef, PDFArray, PDFStream, degrees, PageSizes, StandardFonts, rgb } = PDFLib;
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("../../vendor/pdf.worker.min.mjs", import.meta.url).href;
@@ -655,8 +656,9 @@ const SHRINK_ORDER = ["high", "medium", "low", "lowest"];
 const SHRINK_LABEL = { high: "High quality", medium: "Balanced", low: "Small file", lowest: "Smallest file" };
 
 /**
- * Re-encode the JPEG pictures inside a PDF at a lower resolution and quality, in place. Text, fonts and vector
- * drawings are not touched. Returns how many pictures got smaller and how many were worth trying.
+ * Re-encode the pictures inside a PDF as JPEGs at a lower resolution and quality, in place: JPEGs, and grey or RGB
+ * pictures kept without loss (a PNG scan, a screenshot). Text, fonts and vector drawings are not touched.
+ * Returns how many pictures got smaller and how many were worth trying.
  */
 async function shrinkImages(doc, maxSide, quality, gray, onImage) {
   const { PDFRawStream, PDFArray, PDFNumber } = PDFLib;
@@ -679,23 +681,41 @@ async function shrinkImages(doc, maxSide, quality, gray, onImage) {
     const profile = cs.lookup(1), n = profile?.dict?.lookup(N("N"));
     return [1, 3].includes(n?.asNumber?.());
   };
+  const channelsOf = (cs) => {
+    const kind = String(cs instanceof PDFArray ? cs.lookup(0) : cs ?? "");
+    if (kind === "/ICCBased") return cs.lookup(1).dict.lookup(N("N")).asNumber();
+    return { "/DeviceRGB": 3, "/CalRGB": 3, "/DeviceGray": 1, "/CalGray": 1 }[kind] || 0;
+  };
+  const num = (dict, key, or) => dict?.lookup(N(key))?.asNumber?.() ?? or;
+  /** A picture kept without loss → ImageBitmap; null when it is not plain 8-bit grey or RGB. */
+  const losslessBitmap = async (dict, contents) => {
+    const w = num(dict, "Width", 0), h = num(dict, "Height", 0), channels = channelsOf(dict.lookup(N("ColorSpace")));
+    if (!channels || !w || !h || w * h > 60_000_000) return null;
+    let parms = dict.lookup(N("DecodeParms"));
+    if (parms instanceof PDFArray) parms = parms.lookup(0);
+    const px = toRgba(unpredict(await inflate(contents), num(parms, "Predictor", 1), channels, w), channels, w, h);
+    return px && createImageBitmap(new ImageData(px, w, h));
+  };
   for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
     if (!(obj instanceof PDFRawStream) || obj.dict.get(N("Subtype")) !== N("Image")) continue;
     if (masks.has(ref.tag) || !plainColour(obj.dict.lookup(N("ColorSpace")))) continue;
     const filter = obj.dict.lookup(N("Filter"));
     const filters = filter instanceof PDFArray ? filter.asArray().map(String) : filter ? [String(filter)] : [];
-    // Only plain JPEGs: masks, colour-key masks and inverted pictures would come out wrong after re-encoding.
-    if (filters.length !== 1 || filters[0] !== "/DCTDecode") continue;
+    const lossless = filters[0] === "/FlateDecode";
+    // Masks, colour-key masks and inverted pictures would come out wrong after re-encoding.
+    if (filters.length !== 1 || !(lossless || filters[0] === "/DCTDecode")) continue;
+    if (lossless && (num(obj.dict, "BitsPerComponent", 8) !== 8 || !channelsOf(obj.dict.lookup(N("ColorSpace"))))) continue;
     if (obj.dict.has(N("ImageMask")) || obj.dict.has(N("Decode")) || obj.dict.lookup(N("Mask")) instanceof PDFArray) continue;
     if (obj.contents.length < 20_000) continue; // icons and logos: nothing to win
-    images.push(obj);
+    images.push([obj, lossless]);
   }
   let shrunk = 0;
-  for (const [n, obj] of images.entries()) {
+  for (const [n, [obj, lossless]] of images.entries()) {
     await onImage?.(n, images.length);
     let bmp;
     // Without its EXIF block: PDF viewers ignore the Orientation tag, the browser would apply it and turn the picture.
-    try { bmp = await createImageBitmap(new Blob([bareJpeg(obj.contents)], { type: "image/jpeg" })); } catch (_) { continue; }
+    try { bmp = lossless ? await losslessBitmap(obj.dict, obj.contents) : await createImageBitmap(new Blob([bareJpeg(obj.contents)], { type: "image/jpeg" })); } catch (_) { continue; }
+    if (!bmp) continue;
     const k = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
     const c = document.createElement("canvas");
     c.width = Math.max(1, Math.round(bmp.width * k)); c.height = Math.max(1, Math.round(bmp.height * k));
@@ -705,12 +725,14 @@ async function shrinkImages(doc, maxSide, quality, gray, onImage) {
     g.drawImage(bmp, 0, 0, c.width, c.height);
     bmp.close();
     const bytes = new Uint8Array(await (await toBlob(c, "image/jpeg", quality)).arrayBuffer());
-    if (bytes.length > obj.contents.length * 0.9) continue; // not worth the quality loss
+    // Not worth the quality loss. A drawing or a screenshot packs well without loss, so a JPEG has to win by more there.
+    if (bytes.length > obj.contents.length * (lossless ? 0.6 : 0.9)) continue;
     obj.contents = bytes;
     obj.dict.set(N("Width"), PDFNumber.of(c.width));
     obj.dict.set(N("Height"), PDFNumber.of(c.height));
     obj.dict.set(N("ColorSpace"), N("DeviceRGB")); // the browser hands back RGB whatever went in (grey, CMYK)
     obj.dict.set(N("BitsPerComponent"), PDFNumber.of(8));
+    obj.dict.set(N("Filter"), N("DCTDecode"));
     obj.dict.delete(N("DecodeParms"));
     shrunk++;
   }

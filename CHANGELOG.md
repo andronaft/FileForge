@@ -7,6 +7,10 @@
 - **Repair PDF** now rebuilds a file that was cut off during the download. Before, a PDF without its last kilobyte was
   refused as too damaged, even with every page still in it. Pages that never arrived are still gone, and the result
   says when a font was in the missing part, so that some text cannot be shown.
+- **Compress PDF** (smart mode) and **Document pack** now shrink pictures that were stored without loss: PNG scans,
+  photos pasted into Word, PDFs exported on a Mac. Before, only JPEG pictures were touched and the tool said there were
+  none to compress. A picture is changed only when that saves at least 40% of its size, so a drawing that already
+  packs well stays as it is.
 
 ## 1.10.0
 
