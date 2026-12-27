@@ -42,6 +42,67 @@ function annotsOf(page) {
   return list.asArray().map((ref) => [ref, ctx.lookup(ref)]).filter(([, d]) => d instanceof PDFDict);
 }
 
+/** The annotations on the pages at `indices` (all pages by default). One annotation can be on several pages. */
+function annotsShown(doc, indices = doc.getPageIndices()) {
+  return new Set(indices.flatMap((i) => annotsOf(doc.getPage(i)).map(([, d]) => d)));
+}
+
+/**
+ * Takes the bookmarks that lead to removed pages out of the outline: their titles are often headings of those pages.
+ * What was nested under one and leads to a page that stays moves up a level.
+ */
+function pruneOutline(doc, lost) {
+  const ctx = doc.context, root = ctx.lookup(doc.catalog.get(N("Outlines")));
+  if (!(root instanceof PDFDict)) return;
+  const dictAt = (o) => { o = ctx.lookup(o); return o instanceof PDFDict ? o : null; };
+  const text = (o) => o?.decodeText?.() ?? "", named = new Map(), seen = new Set();
+  const tree = (o, depth = 0) => {
+    const d = dictAt(o), names = ctx.lookup(d?.get(N("Names"))), kids = ctx.lookup(d?.get(N("Kids")));
+    if (names instanceof PDFArray) for (let i = 0; i + 1 < names.size(); i += 2) named.set(text(names.lookup(i)), names.get(i + 1));
+    if (kids instanceof PDFArray && depth < 16) for (const k of kids.asArray()) tree(k, depth + 1);
+  };
+  for (const [k, v] of dictAt(doc.catalog.get(N("Dests")))?.entries() || []) named.set(text(k), v);
+  tree(dictAt(doc.catalog.get(N("Names")))?.get(N("Dests")));
+  const goesTo = (o, depth = 0) => {
+    const v = ctx.lookup(o);
+    if (v instanceof PDFArray) return v.get(0);
+    if (v instanceof PDFDict) return goesTo(v.get(N("D")), depth + 1);
+    return v?.decodeText && depth < 4 ? goesTo(named.get(text(v)), depth + 1) : null;
+  };
+  let changed = false;
+  const children = (owner) => {
+    const list = [];
+    for (let ref = owner.get(N("First")); ref instanceof PDFRef && !seen.has(ref.tag);) {
+      seen.add(ref.tag);
+      const d = dictAt(ref);
+      if (!d) break;
+      const next = d.get(N("Next")), kids = children(d), page = goesTo(d.get(N("Dest")) || dictAt(d.get(N("A")))?.get(N("D")));
+      if (page instanceof PDFRef && lost.has(page.tag)) { changed = true; for (const k of [...d.keys()]) d.delete(k); list.push(...kids); }
+      else list.push({ ref, d, kids });
+      ref = next;
+    }
+    return list;
+  };
+  const top = children(root);
+  if (!changed) return;
+  const link = (ownerRef, owner, list) => {
+    const wasOpen = owner === root || !(ctx.lookup(owner.get(N("Count")))?.asNumber() < 0);
+    let shown = list.length;
+    list.forEach(({ ref, d, kids }, i) => {
+      d.set(N("Parent"), ownerRef);
+      if (i) d.set(N("Prev"), list[i - 1].ref); else d.delete(N("Prev"));
+      if (i + 1 < list.length) d.set(N("Next"), list[i + 1].ref); else d.delete(N("Next"));
+      shown += Math.max(0, link(ref, d, kids));
+    });
+    if (!list.length) { for (const k of ["First", "Last", "Count"]) owner.delete(N(k)); return 0; }
+    owner.set(N("First"), list[0].ref); owner.set(N("Last"), list.at(-1).ref);
+    owner.set(N("Count"), ctx.obj(wasOpen ? shown : -shown));
+    return wasOpen ? shown : -shown;
+  };
+  const rootRef = doc.catalog.get(N("Outlines"));
+  if (top.length && rootRef instanceof PDFRef) link(rootRef, root, top); else doc.catalog.delete(N("Outlines"));
+}
+
 /**
  * Empties the annotations and form fields in `dead` (their dictionaries), and every parent field that has nothing left
  * on another page. A button elsewhere may still point at such a field, so taking it off the page is not enough.
@@ -57,7 +118,7 @@ function emptyAnnots(ctx, dead) {
   for (const d of gone) for (const k of [...d.keys()]) d.delete(k);
 }
 
-const CONTENT_NAMES = /\/([^\s()<>[\]{}/%]+)/g;
+const CONTENT_NAMES = /\/([^\x00\t\n\f\r ()<>[\]{}/%]+)/g; // not \s: a byte such as A0 is part of a name
 /**
  * Many programs give all pages one list of fonts and pictures. A page then "has" the pictures of every other page, and
  * they would stay in the file after their own page is gone. This gives each page, form and pattern a list of only what
@@ -70,7 +131,17 @@ function tightenResources(doc) {
   const namesIn = (stream, names) => {
     if (!(stream instanceof PDFStream)) return;
     try {
-      const bytes = stream instanceof PDFLib.PDFRawStream ? PDFLib.decodePDFRawStream(stream).decode() : stream.getUnencodedContents?.() ?? stream.getContents();
+      let bytes = stream instanceof PDFLib.PDFRawStream ? (stream.contents.length ? PDFLib.decodePDFRawStream(stream).decode() : stream.contents) : stream.getUnencodedContents?.() ?? stream.getContents();
+      // pdf-lib leaves the row predictor in place, which would scramble the names
+      let parms = ctx.lookup(stream.dict.get(N("DecodeParms")));
+      if (parms instanceof PDFArray) { parms = parms.asArray().map((p) => ctx.lookup(p)).filter((p) => p instanceof PDFDict); if (parms.length > 1) throw new Error("predictors"); parms = parms[0]; }
+      const num = (k, d) => ctx.lookup(parms.get(N(k)))?.asNumber() ?? d;
+      if (parms instanceof PDFDict && num("Predictor", 1) > 1) {
+        if (num("BitsPerComponent", 8) !== 8) throw new Error("predictor");
+        const row = num("Colors", 1) * num("Columns", 1) + (num("Predictor", 1) >= 10 ? 1 : 0), full = new Uint8Array(Math.ceil(bytes.length / row) * row);
+        full.set(bytes); // the last row may be cut short
+        bytes = unpredict(full, num("Predictor", 1), num("Colors", 1), num("Columns", 1));
+      }
       let text = "";
       for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode.apply(null, bytes.subarray(i, i + 32768));
       for (const m of text.matchAll(CONTENT_NAMES)) names.add(PDFName.of(m[1]));
@@ -94,8 +165,14 @@ function tightenResources(doc) {
           const mask = v instanceof PDFDict ? dictOf(v.get(N("SMask"))) : null;
           if (mask) v = ctx.lookup(mask.get(N("G")));
           const d = dictOf(v);
-          if (!d || d.has(N("Resources"))) continue;
-          if (v instanceof PDFStream && (d.get(N("Subtype")) === N("Form") || d.has(N("PatternType")))) namesIn(v, names);
+          if (!d) continue;
+          const own = dictOf(d.get(N("Resources")));
+          if (own) {
+            // Names its own list lacks: some viewers then look in the page's list.
+            const used = new Set(), listed = new Set(own.values().flatMap((x) => dictOf(x)?.keys() || []));
+            if (v instanceof PDFStream) namesIn(v, used);
+            for (const n of used) if (!listed.has(n)) names.add(n);
+          } else if (v instanceof PDFStream && (d.get(N("Subtype")) === N("Form") || d.has(N("PatternType")))) namesIn(v, names);
           else if (d.get(N("Subtype")) === N("Type3")) for (const p of procs(d)) namesIn(p, names);
         }
       }
@@ -133,8 +210,11 @@ function tightenResources(doc) {
       const s = ctx.lookup(v);
       for (const x of s instanceof PDFStream ? [s] : s instanceof PDFDict ? s.values().map((y) => ctx.lookup(y)) : []) if (x instanceof PDFStream && !x.dict.has(N("Resources"))) looks.push(x);
     }
+    if (!page.node.has(N("Resources"))) page.node.set(N("Resources"), res); // from here on its own, not inherited
     attempt(page.node, res, [...streamsOf(page.node.get(N("Contents"))).filter(Boolean), ...looks]);
   }
+  // The list that pages used to inherit still names everything the removed pages had.
+  for (const [, obj] of ctx.enumerateIndirectObjects()) if (obj instanceof PDFDict && obj.get(N("Type")) === N("Pages")) obj.delete(N("Resources"));
   return sure;
 }
 
@@ -175,6 +255,7 @@ function pruneFields(doc, gone) {
 /**
  * Call right before save() wherever pages were removed or only some were copied. Empties page objects that are no
  * longer in the page tree, cuts widgets loose from a form the document does not have, and drops what became unreachable.
+ * Returns false when some page content could not be read, so something of a removed page may still be listed.
  */
 function sweepPdf(doc) {
   const ctx = doc.context, live = new Set();
@@ -188,18 +269,31 @@ function sweepPdf(doc) {
     gutPage(obj);
   }
   if (!doc.catalog.has(N("AcroForm"))) {
-    for (const a of shown) if (a.get(N("Subtype")) === N("Widget")) a.delete(N("Parent"));
+    const kinds = ["Tx", "Btn", "Ch", "Sig"].map(N);
+    for (const a of shown) {
+      if (a.get(N("Subtype")) !== N("Widget")) continue;
+      a.delete(N("Parent"));
+      const sig = ctx.lookup(a.get(N("V")));
+      if (sig instanceof PDFDict) sig.delete(N("Reference")); // points at the whole old document
+    }
     // fields that came along only because a button points at them
-    for (const [, obj] of ctx.enumerateIndirectObjects()) if (obj instanceof PDFDict && !shown.has(obj) && (obj.get(N("Subtype")) === N("Widget") || obj.has(N("FT")))) dead.push(obj);
+    for (const [, obj] of ctx.enumerateIndirectObjects()) if (obj instanceof PDFDict && !shown.has(obj) && (obj.get(N("Subtype")) === N("Widget") || kinds.includes(ctx.lookup(obj.get(N("FT")))))) dead.push(obj);
   }
+  // a reply keeps no link to a comment that went with its page
+  for (const a of shown) { const to = ctx.lookup(a.get(N("IRT"))); if (to && !shown.has(to)) { a.delete(N("IRT")); a.delete(N("RT")); } }
+  if (lost.size) pruneOutline(doc, lost);
   emptyAnnots(ctx, dead);
   // the structure tree of a tagged PDF repeats text for screen readers
   if (lost.size) for (const [, obj] of ctx.enumerateIndirectObjects()) {
-    const pg = obj instanceof PDFDict ? obj.get(N("Pg")) : null;
-    if (pg instanceof PDFRef && lost.has(pg.tag)) for (const k of ["ActualText", "Alt", "E", "T"]) obj.delete(N(k));
+    if (!(obj instanceof PDFDict)) continue;
+    // the page is named on the element itself or on its pieces of content
+    const kids = ctx.lookup(obj.get(N("K"))), pieces = (kids instanceof PDFArray ? kids.asArray().map((k) => ctx.lookup(k)) : [kids]).filter((k) => k instanceof PDFDict && !k.has(N("S")));
+    const pages = [obj, ...pieces].map((d) => d.get(N("Pg"))).filter((r) => r instanceof PDFRef);
+    if (pages.some((r) => lost.has(r.tag))) for (const k of ["ActualText", "Alt", "E", "T"]) obj.delete(N(k));
   }
-  tightenResources(doc);
-  return dropOrphans(doc);
+  const sure = tightenResources(doc);
+  dropOrphans(doc);
+  return sure;
 }
 
 // ---------- the page as it is seen ----------
@@ -530,8 +624,8 @@ const splitTool = {
       const doc = await PDFDocument.create();
       const pages = await doc.copyPages(src, indices);
       pages.forEach((p) => doc.addPage(p));
-      sweepPdf(doc);
-      return { name, blob: pdfBlob(await doc.save()), note: plural(indices.length, "page") };
+      const sure = sweepPdf(doc);
+      return { name, blob: pdfBlob(await doc.save()), note: plural(indices.length, "page") + (sure || indices.length === total ? "" : ` · ${t("parts of the other pages may still be inside")}`) };
     };
     if (o.mode.value === "ranges") {
       const indices = parseRanges(o.ranges.value, total);
@@ -1092,14 +1186,16 @@ const deletePagesTool = {
     if (indices.length >= total) throw new Error("You cannot delete every page");
     // a deleted page must not stay in the file: empty it, drop the form fields that lived on it, then sweep
     const victims = indices.map((i) => doc.getPage(i)), gone = new Set();
-    for (const page of victims) for (const [ref] of annotsOf(page)) if (ref instanceof PDFRef) gone.add(ref.tag);
-    const notes = victims.flatMap((page) => annotsOf(page).map(([, d]) => d));
+    const stays = annotsShown(doc, doc.getPageIndices().filter((i) => !indices.includes(i)));
+    const notes = victims.flatMap((page) => annotsOf(page)).filter(([, d]) => !stays.has(d));
+    for (const [ref] of notes) if (ref instanceof PDFRef) gone.add(ref.tag);
     for (const i of [...indices].sort((a, b) => b - a)) doc.removePage(i);
     for (const page of victims) gutPage(page.node);
     pruneFields(doc, gone);
-    emptyAnnots(doc.context, notes);
-    sweepPdf(doc);
-    return [{ name: `${baseName(files[0].name)}-edited.pdf`, blob: pdfBlob(await doc.save()), note: t("{n} of {total} pages kept", { n: doc.getPageCount(), total }) }];
+    emptyAnnots(doc.context, notes.map(([, d]) => d));
+    if (gone.size) doc.context.lookup(doc.catalog.get(N("AcroForm")))?.delete?.(N("XFA")); // a second copy of all form values
+    const sure = sweepPdf(doc);
+    return [{ name: `${baseName(files[0].name)}-edited.pdf`, blob: pdfBlob(await doc.save()), note: t("{n} of {total} pages kept", { n: doc.getPageCount(), total }) + (sure ? "" : ` · ${t("parts of the deleted pages may still be inside")}`) }];
   },
 };
 
@@ -1307,10 +1403,17 @@ const watermarkPdfTool = {
 // ---------- metadata ----------
 
 /** A picture stored as a plain JPEG file: it may still carry the camera's EXIF block with the place. */
-const isJpegStream = (obj) => {
-  if (!(obj instanceof PDFLib.PDFRawStream)) return false;
-  const f = obj.dict.lookup(N("Filter")), one = f instanceof PDFArray ? (f.size() === 1 ? f.lookup(0) : null) : f;
-  return one === N("DCTDecode");
+const jpegInside = (obj) => {
+  if (!(obj instanceof PDFLib.PDFRawStream)) return null;
+  const f = obj.dict.lookup(N("Filter")), list = f instanceof PDFArray ? f.asArray().map((x) => obj.dict.context.lookup(x)) : [f];
+  if (list.at(-1) !== N("DCTDecode")) return null;
+  if (list.length === 1) return obj.contents;
+  try { // packed once more, for example as text
+    const dict = obj.dict.context.obj({});
+    dict.set(N("Filter"), obj.dict.context.obj(list.slice(0, -1)));
+    const bytes = PDFLib.decodePDFRawStream(PDFLib.PDFRawStream.of(dict, obj.contents)).decode();
+    return bytes[0] === 0xff && bytes[1] === 0xd8 ? bytes : null;
+  } catch (_) { return null; }
 };
 
 /** Deletes the Info dictionary entries (Title, Author, Producer, dates…), the XMP stream, metadata inside pictures, page thumbnails and private data of other programs. Returns what was removed. */
@@ -1337,9 +1440,15 @@ function stripMetadata(doc) {
     if (!dict) continue;
     if (dict.has(N("PieceInfo"))) { dict.delete(N("PieceInfo")); dict.delete(N("LastModified")); piece = true; }
     if (dict.get(N("Type")) === N("Page") && dict.has(N("Thumb"))) { dict.delete(N("Thumb")); thumbs = true; }
-    if (isJpegStream(obj)) {
-      const bare = bareJpeg(obj.contents); // without the orientation too: PDF viewers ignore it
-      if (bare.length < obj.contents.length) { obj.contents = bare; pictures = true; }
+    const jpg = jpegInside(obj);
+    if (jpg) {
+      const bare = bareJpeg(jpg); // without the orientation too: PDF viewers ignore it
+      if (bare.length < jpg.length) {
+        obj.contents = bare; pictures = true;
+        const parms = dict.lookup(N("DecodeParms")), last = parms instanceof PDFArray ? parms.lookup(parms.size() - 1) : null;
+        dict.set(N("Filter"), N("DCTDecode"));
+        if (last instanceof PDFDict) dict.set(N("DecodeParms"), last); else if (parms instanceof PDFArray) dict.delete(N("DecodeParms"));
+      }
     }
   }
   if (pictures) removed.push(t("data inside pictures"));
@@ -2183,4 +2292,4 @@ const signTool = {
 export const pdfTools = [mergeTool, splitTool, signTool, reorderTool, rotatePdfTool, deletePagesTool, cropPdfTool, nupTool, bookletTool, pageNumbersTool, watermarkPdfTool, stampTool, formTool, compressPdfTool, pdfMetadataTool, imagesToPdfTool, pdfToImagesTool, extractImagesTool, pdfToTextTool];
 
 // Shared with the PDF tools in pdf-more.js (passwords, repair, redact, compare).
-export { shrinkFonts, pdfjsLib, pdfjsOpen, openDoc, closeDocs, renderThumb, renderPages, loadPdf, pdfBlob, fontFor, gutPage, annotsOf, emptyAnnots, tightenResources, sweepPdf, stripMetadata, isJpegStream, infoRows, pageView, embedPicture, fitPdf, rasterisePdf, toBlob as canvasBlob };
+export { shrinkFonts, pdfjsLib, pdfjsOpen, openDoc, closeDocs, renderThumb, renderPages, loadPdf, pdfBlob, fontFor, gutPage, annotsOf, emptyAnnots, tightenResources, annotsShown, sweepPdf, stripMetadata, jpegInside, infoRows, pageView, embedPicture, fitPdf, rasterisePdf, toBlob as canvasBlob };

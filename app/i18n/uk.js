@@ -1480,6 +1480,8 @@ export default {
   "Path of the template": "Шлях до шаблону",
   "Folder on the author's computer": "Тека на комп'ютері автора",
   "The path usually contains the user name of the computer.": "У шляху зазвичай є ім'я користувача комп'ютера.",
+  "parts of the other pages may still be inside": "частини інших сторінок могли лишитися у файлі",
+  "parts of the deleted pages may still be inside": "частини видалених сторінок могли лишитися у файлі",
   "Tracked changes": "Виправлення",
   "inserted: {ins}, deleted: {del}, formatting: {format}": "вставлено: {ins}, видалено: {del}, форматування: {format}",
   "Deleted text is still in the file: anyone can read it by showing the tracked changes.": "Видалений текст досі у файлі: його прочитає будь-хто, увімкнувши показ виправлень.",

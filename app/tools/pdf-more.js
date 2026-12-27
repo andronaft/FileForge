@@ -1,7 +1,7 @@
 // More PDF tools: passwords and permissions (qpdf), repair, true redaction and text comparison.
 import { el, baseName, field, select, checkbox, formatBytes, plural, toast, t } from "../util.js";
-import { pdfjsOpen, openDoc, closeDocs, renderThumb, loadPdf, pdfBlob, canvasBlob, gutPage, annotsOf, emptyAnnots, tightenResources, sweepPdf } from "./pdf.js";
-import { textSpan } from "../text-span.js";
+import { pdfjsOpen, openDoc, closeDocs, renderThumb, loadPdf, pdfBlob, canvasBlob, gutPage, annotsOf, annotsShown, emptyAnnots, tightenResources, sweepPdf } from "./pdf.js";
+import { textSpan, findIn, findAcross } from "../text-span.js";
 import { qpdf, qpdfMessage, pdfLock, decryptPdf, PdfPasswordError } from "../qpdf.js";
 import { salvagePdf } from "../pdf-salvage.js";
 import { documentWords, compareWords } from "../diff.js";
@@ -243,6 +243,21 @@ const redactPdfTool = {
           const last = lines.at(-1), y = f * ux - e * uy;
           if (last && Math.abs(last.y - y) < heightOf(it) * 0.5 && last.ux * ux + last.uy * uy > 0.99) last.items.push(it); else lines.push({ y, ux, uy, items: [it] });
         }
+        const mark = (spans, start, stop) => {
+          for (const { it, from, to } of spans) {
+            const a = Math.max(start, from), b = Math.min(stop, to);
+            if (a >= b) continue;
+            const [, , , , e, f] = it.transform, h = heightOf(it);
+            // Where a word starts inside a piece is an estimate, see textSpan(). Too wide is fine here, too narrow is not.
+            const [s0, s1] = it.dir === "rtl" ? [0, it.width] : textSpan(it.str, a - from, b - from, it.width, Math.hypot(it.transform[0], it.transform[1]) || h, measure);
+            const corner = (s, v) => vp.convertToViewportPoint(e + it.ux * s - it.uy * it.up * v, f + it.uy * s + it.ux * it.up * v);
+            const pts = [corner(s0 - h * 0.3, -h * 0.3), corner(s1 + h * 0.3, -h * 0.3), corner(s0 - h * 0.3, h), corner(s1 + h * 0.3, h)];
+            const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), x = Math.min(...xs), y = Math.min(...ys);
+            st.boxes.push({ page: i, x: x - 1, y: y - 1, w: Math.max(...xs) - x + 2, h: Math.max(...ys) - y + 2 });
+          }
+          hits++;
+        };
+        let before = null; // the line above: a name may start at its end
         for (const line of lines) {
           let text = "", end = null;
           const spans = [];
@@ -251,26 +266,14 @@ const redactPdfTool = {
             spans.push({ it, from: text.length, to: text.length + it.str.length });
             text += it.str; end = it.along + it.width;
           }
-          const hay = text.toLowerCase().replace(/\s/g, " ");
-          for (let at = hay.indexOf(q); at >= 0; at = hay.indexOf(q, at + q.length)) {
-            for (const { it, from, to } of spans) {
-              const a = Math.max(at, from), b = Math.min(at + q.length, to);
-              if (a >= b) continue;
-              const [, , , , e, f] = it.transform, h = heightOf(it);
-              // Where a word starts inside a piece is an estimate, see textSpan(). Too wide is fine here, too narrow is not.
-              const [s0, s1] = it.dir === "rtl" ? [0, it.width] : textSpan(it.str, a - from, b - from, it.width, Math.hypot(it.transform[0], it.transform[1]) || h, measure);
-              const corner = (s, v) => vp.convertToViewportPoint(e + it.ux * s - it.uy * it.up * v, f + it.uy * s + it.ux * it.up * v);
-              const pts = [corner(s0 - h * 0.3, -h * 0.3), corner(s1 + h * 0.3, -h * 0.3), corner(s0 - h * 0.3, h), corner(s1 + h * 0.3, h)];
-              const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]), x = Math.min(...xs), y = Math.min(...ys);
-              st.boxes.push({ page: i, x: x - 1, y: y - 1, w: Math.max(...xs) - x + 2, h: Math.max(...ys) - y + 2 });
-            }
-            hits++;
-          }
+          for (const [from, to] of findIn(text, q)) mark(spans, from, to);
+          if (before) for (const [a, b] of findAcross(before.text, text, q)) { mark(before.spans, a, before.text.length); mark(spans, 0, b); hits--; }
+          before = { text, spans };
         }
         // Form fields, comments and links are not part of the page's text.
         for (const an of await page.getAnnotations()) {
           if (an.subtype === "Popup") continue;
-          const words = [an.fieldValue, an.contentsObj?.str, an.titleObj?.str, an.alternativeText, an.url, an.unsafeUrl].flat().filter((v) => typeof v === "string");
+          const words = [an.fieldValue, an.contentsObj?.str, an.titleObj?.str, an.alternativeText, an.url, an.unsafeUrl, an.defaultFieldValue, an.richText?.str, an.file?.filename, ...(an.options || []).flatMap((o) => [o.displayValue, o.exportValue])].flat().filter((v) => typeof v === "string");
           if (!words.some((v) => { try { v += ` ${decodeURI(v)}`; } catch (_) { /* not an address */ } return v.toLowerCase().replace(/\s+/g, " ").includes(q); })) continue;
           const [ax, ay, bx, by] = vp.convertToViewportRectangle(an.rect);
           st.boxes.push({ page: i, x: Math.min(ax, bx) - 1, y: Math.min(ay, by) - 1, w: Math.max(4, Math.abs(bx - ax) + 2), h: Math.max(4, Math.abs(by - ay) + 2) });
@@ -336,7 +339,8 @@ const redactPdfTool = {
       const hidden = [];
       for (let i = 0; i < total; i++) { if (marked(i)) hidden.push(...annotsOf(src.getPage(i)).map(([, d]) => d)); else kept.push(i); }
       for (let i = 0; i < total; i++) if (marked(i)) gutPage(src.getPage(i).node);
-      emptyAnnots(src.context, hidden);
+      const stays = annotsShown(src, kept);
+      emptyAnnots(src.context, hidden.filter((d) => !stays.has(d)));
       // Pages often share one list of pictures and text blocks: what only a redacted page shows must not come along.
       if (kept.length && !tightenResources(src)) throw new Error("This PDF is built in a way that could leave hidden text inside. Tick “Turn every page into an image” and save again");
       const copies = new Map((await out.copyPages(src, kept)).map((p, k) => [kept[k], p]));

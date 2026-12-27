@@ -85,7 +85,7 @@ function cleanJpeg(b, { orientation = true } = {}) {
         drop = true;
         if (orientation && o !== 1 && !turned) { parts.push(orientationSegment(o)); turned = true; }
       }
-      else if (ascii(5) === "http:") { kinds.add("XMP"); drop = true; }
+      else { kinds.add(ascii(5) === "http:" ? "XMP" : "app data"); drop = true; }
     } else if (marker === 0xed) { kinds.add("IPTC"); drop = true; }
     else if (marker === 0xfe) { kinds.add("comment"); drop = true; }
     else if (marker === 0xe2 && ascii(11) !== "ICC_PROFILE") { kinds.add("embedded previews"); drop = true; } // MPF index of extra pictures
@@ -139,7 +139,7 @@ function cleanPng(b) {
     if (b[i + 4] & 0x20 && !KEEP.has(type)) kinds.add(KIND[type] || "app data");
     else parts.push(chunk);
     i += 12 + len;
-    if (type === "IEND") break;
+    if (type === "IEND") { if (b.length - i > 16) kinds.add("embedded previews"); break; }
   }
   return { parts, kinds, gps: false };
 }

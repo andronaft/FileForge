@@ -2,7 +2,7 @@
 // parts), and cleaned copies. The report never says "clean": it lists what was looked for and what was found.
 import { el, checkbox, formatBytes, baseName, plural, t } from "../util.js";
 import { exifRows, cleanImage } from "./metadata.js";
-import { loadPdf, stripMetadata, sweepPdf, infoRows, isJpegStream } from "./pdf.js";
+import { loadPdf, stripMetadata, sweepPdf, infoRows, jpegInside } from "./pdf.js";
 
 // ---- pure:start ---- Everything down to pure:end works on bytes and parsed packages, and is tested in node.
 
@@ -292,7 +292,8 @@ function inspectPdfDoc(doc) {
   const photos = [];
   let piece = 0, thumbs = 0;
   for (const [, obj] of doc.context.enumerateIndirectObjects()) {
-    if (isJpegStream(obj)) photos.push(obj.contents);
+    const jpg = jpegInside(obj);
+    if (jpg) photos.push(jpg);
     const d = obj instanceof PDFLib.PDFStream ? obj.dict : obj instanceof PDFLib.PDFDict ? obj : null;
     if (d?.has(N("PieceInfo"))) piece++;
     if (d?.has(N("Thumb")) && p.kind(d, "Type") === "Page") thumbs++;

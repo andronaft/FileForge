@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { textSpan } from "../app/text-span.js";
+import { textSpan, findIn, findAcross } from "../app/text-span.js";
 
 // Letter widths of a Helvetica-like font; the other fonts are a wider and an even one.
 const W = { i: 0.22, l: 0.22, " ": 0.28, W: 0.94, M: 0.83, t: 0.28, f: 0.28 };
@@ -25,4 +25,19 @@ test("justified text: the extra room is in the spaces", () => {
 test("the span stays inside the piece", () => {
   const [x0, x1] = textSpan("word", 0, 4, 40, 10, measure);
   assert.deepEqual([x0, x1], [0, 40]);
+});
+
+test("finds a word, also with spaced-out letters, but not across ordinary words", () => {
+  assert.deepEqual(findIn("Dear Margaret, dear MARGARET", "margaret"), [[5, 13], [20, 28]]);
+  assert.deepEqual(findIn("To M a r g a r e t now", "margaret"), [[3, 18]]);
+  assert.deepEqual(findIn("J a n e  D o e", "jane doe"), [[0, 14]]);
+  assert.deepEqual(findIn("an number of can nery", "ann"), []);
+  assert.deepEqual(findIn("a+b (c) 1.5", "(c) 1.5"), [[4, 11]]);
+});
+
+test("finds a name broken over two lines", () => {
+  assert.deepEqual(findAcross("signed by Margaret ", "Williams today", "margaret williams"), [[10, 8]]);
+  assert.deepEqual(findAcross("signed by Marga-", " ret today", "margaret"), [[10, 4]]);
+  assert.deepEqual(findAcross("signed by Marga", "ret today", "margaret"), []);
+  assert.deepEqual(findAcross("Anna-", "Maria", "anna-maria"), [[0, 5]]);
 });

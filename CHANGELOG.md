@@ -17,8 +17,10 @@
 - **Redact PDF** could leave the text of a covered page inside the file when the PDF keeps one list of pictures for all
   its pages, or when a button on another page points at a form field of the covered page. Both are now removed, also in
   Delete pages and Split PDF. If you redacted such a file earlier, redact the original again.
-- **Redact PDF**, Find & mark: the box now covers the word on turned pages and in long lines, and form fields, comments and
-  links are searched too.
+- **Redact PDF**, Find & mark: the box now covers the word on turned pages and in long lines. Names broken over two lines and
+  spaced-out letters are found, and form fields, comments and links are searched too.
+- **Delete pages** also takes out bookmarks that lead to the deleted pages, their descriptions for screen readers and the
+  second copy of form values (XFA).
 - **Redact image** and **Blur faces**, pixelation: on a transparent picture the original stayed readable under the squares.
 - **Blur faces** keeps the boxes you drew when you add another photo or change the sensitivity.
 - **Remove metadata** and **Privacy check** find more: Content Credentials, data that programs keep in PNG and WebP files,
