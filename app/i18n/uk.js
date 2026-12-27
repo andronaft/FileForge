@@ -252,7 +252,7 @@ export default {
   Compress: "Стиснути",
   "75 is a good balance; 60 is noticeably smaller": "75 — добрий баланс; 60 — помітно менше",
   "Target size (KB)": "Цільовий розмір (КБ)",
-  "Lowers the quality until the file fits, e.g. 200 for an e-mail attachment": "Знижує якість, доки файл не вміститься, напр. 200 для вкладення в лист",
+  "Makes the picture smaller and lowers the quality until the file fits, e.g. 200 for an online form": "Зменшує розміри й якість, доки файл не вміститься, напр. 200 для анкети",
   "Max width/height (px)": "Макс. ширина/висота (px)",
   "Longest side is limited to this": "Довша сторона обмежується цим значенням",
   "no limit": "без обмеження",

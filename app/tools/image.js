@@ -1,5 +1,6 @@
 import { metadataTool } from "./metadata.js";
 import { smallPng } from "../png-colours.js";
+import { fitPicture } from "../fit-size.js";
 import { el, baseName, field, select, number, checkbox, formatBytes, plural, toast, t } from "../util.js";
 import { isHeic, decodeHeic, canvasToBlob, warmHeic } from "../heic.js";
 
@@ -491,7 +492,7 @@ const compressTool = {
     root.append(
       el("div", { class: "row" }, [
         field("Quality", el("div", { class: "row" }, [quality, qLabel]), "75 is a good balance; 60 is noticeably smaller"),
-        field("Target size (KB)", target, "Lowers the quality until the file fits, e.g. 200 for an e-mail attachment"),
+        field("Target size (KB)", target, "Makes the picture smaller and lowers the quality until the file fits, e.g. 200 for an online form"),
         field("Max width/height (px)", maxDim, "Longest side is limited to this"),
         field("Output format", format),
       ]),
@@ -555,26 +556,20 @@ const compressTool = {
       const limit = Number(o.maxDim.value) || 0;
       let w = d.w, h = d.h;
       if (limit && Math.max(w, h) > limit) { const k = limit / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); }
-      // Decode and resize once; the quality search below only re-encodes the same canvas.
-      let canvas = resizeStage(img, w, h);
+      // Decode and resize once; the search below starts from the same canvas.
+      const canvas = resizeStage(img, w, h);
       let blob = fmt === "png8" ? await encodePng8(canvas) : await encode(canvas, mime, Number(o.quality.value) / 100);
       const targetBytes = Number(o.target.value) * 1024;
       if (targetBytes > 0 && !isPng(fmt) && blob.size > targetBytes) {
-        // binary search the quality, then shrink the image if even the lowest quality is too big
-        let lo = 5, hi = Number(o.quality.value) - 1, best = null;
-        while (lo <= hi) {
-          const q = Math.floor((lo + hi) / 2);
-          const t = await encode(canvas, mime, q / 100);
-          if (t.size <= targetBytes) { best = t; lo = q + 1; } else hi = q - 1;
-        }
-        while (!best && Math.max(w, h) > 64) {
-          w = Math.round(w * 0.8); h = Math.round(h * 0.8);
-          canvas = resizeStage(canvas, w, h);
-          const t = await encode(canvas, mime, 0.5);
-          if (t.size <= targetBytes) best = t;
-        }
+        const scaled = new Map();
+        const best = await fitPicture({ width: w, height: h, limit: targetBytes, quality: Number(o.quality.value), encode: (cw, ch, q) => {
+          const key = `${cw}x${ch}`;
+          if (!scaled.has(key)) { scaled.clear(); scaled.set(key, cw === w && ch === h ? canvas : resizeStage(canvas, cw, ch)); }
+          return encode(scaled.get(key), mime, q / 100);
+        } });
         if (!best) throw new Error(t("{name}: cannot get below {size}", { name: file.name, size: formatBytes(targetBytes) }));
-        blob = best;
+        w = best.width; h = best.height;
+        blob = best.blob;
       }
       if (img.close) img.close();
       if (blob.size >= file.size) {
@@ -584,7 +579,7 @@ const compressTool = {
       }
       out.push({
         name: outName(file, mime, "compressed"), blob,
-        note: `−${Math.round((1 - blob.size / file.size) * 100)}% ${t("(was {size})", { size: formatBytes(file.size) })}`,
+        note: `−${Math.round((1 - blob.size / file.size) * 100)}% ${t("(was {size})", { size: formatBytes(file.size) })}${w !== d.w ? ` · ${w} × ${h}` : ""}`,
       });
     }
     return out;

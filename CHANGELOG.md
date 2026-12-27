@@ -26,6 +26,9 @@
 - **Compress PDF** takes letters that the document never uses out of its embedded TrueType fonts, so files made mostly
   of text get smaller too. The pages look exactly the same and the text can still be copied. Fonts are left alone in
   forms that can be filled in, in OpenType (CFF) fonts and wherever the encoding is unusual.
+- **Compress image** with a target size keeps photos sharper. Before, it lowered the quality almost to zero and only then
+  made the picture smaller: a 4000 px photo in 100 KB kept every pixel but was full of squares. Now a large photo gets
+  smaller first and keeps a decent quality. The result shows the new width and height.
 - **Pages per sheet** puts two landscape pages (slides) one above the other. Before, they stood side by side on an
   upright sheet, as small as with four per sheet. The sheet is now turned whichever way keeps the pages largest.
 
