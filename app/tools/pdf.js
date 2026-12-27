@@ -696,7 +696,10 @@ async function shrinkImages(doc, fileSize, maxSide, quality, gray, onImage) {
     if (!channels || !w || !h || w * h > 60_000_000) return null;
     let parms = dict.lookup(N("DecodeParms"));
     if (parms instanceof PDFArray) parms = parms.lookup(0);
-    const px = toRgba(unpredict(await inflate(contents), num(parms, "Predictor", 1), channels, w), channels, w, h);
+    // The rows are described a second time there; a picture that is described in another way stays as it is.
+    const predictor = num(parms, "Predictor", 1);
+    if (predictor > 1 && (num(parms, "Colors", 1) !== channels || num(parms, "Columns", 1) !== w || num(parms, "BitsPerComponent", 8) !== 8)) return null;
+    const px = toRgba(unpredict(await inflate(contents), predictor, channels, w), channels, w, h);
     return px && createImageBitmap(new ImageData(px, w, h));
   };
   for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
@@ -810,7 +813,7 @@ function shrinkFonts(doc) {
       const encoding = font.lookup(N("Encoding"));
       if (!wide) {
         if (encoding instanceof PDFDict && encoding.has(N("Differences"))) return false;
-        const glyphs = simpleGlyphs(bytes, singles);
+        const glyphs = simpleGlyphs(bytes, singles, String(encoding instanceof PDFDict ? encoding.lookup(N("BaseEncoding")) : encoding) === "/MacRomanEncoding");
         glyphs?.forEach((g) => keep.add(g));
         return !!glyphs;
       }

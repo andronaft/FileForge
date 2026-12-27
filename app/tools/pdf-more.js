@@ -372,7 +372,7 @@ const comparePdfTool = {
   accept: PDF_ACCEPT,
   orderable: true,
   noAutoDownload: true,
-  hint: "Two PDF files: the original first, the changed one second",
+  hint: "Two PDF files: the original first, the changed one second. A header or footer that repeats on the pages is compared once",
   runLabel: "Save report",
   renderOptions(root, files) {
     const summary = el("div", { class: "stat", text: files.length < 2 ? "Add two PDFs to compare" : "Comparing…" });

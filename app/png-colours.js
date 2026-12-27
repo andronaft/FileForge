@@ -197,11 +197,17 @@ export function stepsShown(px, index, width, height, colours) {
   return all ? moved / all : 0;
 }
 
+/** One palette number per dot when the palette holds every colour of the picture. */
+function exactIndex(px, colours) {
+  const place = new Map(colours.map(([r, g, b, a], i) => [(r | (g << 8) | (b << 16) | (a << 24)) >>> 0, i]));
+  return Uint8Array.from({ length: px.length / 4 }, (_, i) => place.get(packed(px, 4 * i)));
+}
+
 /** RGBA dots → a PNG with at most `max` colours. Returns { blob, colours, exact }: exact when no colour was changed. */
 export async function smallPng(px, width, height, max = 256) {
   const exact = exactColours(px, max), colours = exact || chooseColours(px, max);
   // Spreading the errors costs bytes, so it is used only for pictures that need it.
-  let index = mapColours(px, width, height, colours, false);
+  let index = exact ? exactIndex(px, colours) : mapColours(px, width, height, colours, false);
   const steps = exact ? 0 : stepsShown(px, index, width, height, colours);
   if (steps > 0.02) index = mapColours(px, width, height, colours, true);
   return { blob: await writePng(index, width, height, colours), colours: colours.length, exact: !!exact, steps };

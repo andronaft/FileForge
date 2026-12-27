@@ -1099,7 +1099,7 @@ export default {
   "{pages} rebuilt as images": "перебудовано як зображення: {pages}",
   "Compare PDFs": "Порівняти PDF",
   "See what changed between two versions of a PDF: the text of both is compared word by word, with added and removed words marked and the pages they are on. Text that only moved to another line does not count.": "Подивіться, що змінилося між двома версіями PDF: текст обох порівнюється слово за словом, додані й прибрані слова позначено, поруч номер сторінки. Якщо текст лише перейшов на інший рядок, це не зміна.",
-  "Two PDF files: the original first, the changed one second": "Два PDF: спершу оригінал, потім змінений",
+  "Two PDF files: the original first, the changed one second. A header or footer that repeats on the pages is compared once": "Два PDF: спершу оригінал, потім змінений. Колонтитул, який повторюється на сторінках, порівнюється один раз",
   "Save report": "Зберегти звіт",
   "Add two PDFs to compare": "Додайте два PDF для порівняння",
   "Comparing…": "Порівнюю…",

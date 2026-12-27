@@ -60,3 +60,25 @@ test("unrelated long texts give up instead of hanging", () => {
   const mk = (s) => documentWords(Array.from({ length: 900 }, (_, i) => ({ page: 1, text: `${s}${i} ${s}x${i} ${s}y${i} ${s}z${i}` })));
   assert.equal(compareWords(mk("a"), mk("b"), 3000), null);
 });
+
+const doc = (...pages) => pages.flatMap((lines, i) => lines.map((text) => ({ page: i + 1, text })));
+
+test("a changed number at the edge of a page is never taken for a page number", () => {
+  const terms = (...days) => doc(...days.map((d, i) => [`Part ${"abcdef"[i]}`, `Payment due in ${d} days`]));
+  assert.match(changes(terms(30, 30), terms(30, 31)).join(), /31/);
+  const rates = (...r) => doc(...r.map((v, i) => [`Intro ${"abcdef"[i]}`, "body", `Interest rate ${v}%`]));
+  for (const [a, b] of [[[5, 5, 5, 5], [5, 5, 5, 6]], [[5, 5, 5, 5, 5, 5], [5, 5, 5, 5, 6, 7]], [[5, 5, 6, 6], [5, 6, 6, 6]], [[5, 6, 7], [5, 6, 8]], [[4, 5, 6, 7], [5, 6, 7, 8]]])
+    assert.ok(changes(rates(...a), rates(...b)).length, `${a} → ${b}`);
+});
+
+test("a raised digit and a hyphen count, a hyphen at the end of a line does not", () => {
+  const one = (...lines) => doc(lines);
+  assert.deepEqual(changes(one("area 10² m"), one("area 102 m")), ["10² > 102"]);
+  assert.deepEqual(changes(one("shall re-sign the lease"), one("shall resign the lease")), ["re-sign > resign"]);
+  assert.deepEqual(changes(one("a well-known, inform-", "ation, office"), one("a well-", "known, information, o\ufb03ce")), []);
+});
+
+test("page numbers of a document of two pages are left out", () => {
+  const two = (cut) => { const w = base.split(" "); return doc([...w.slice(0, cut), "Page 1 of 2"], [...w.slice(cut), "Page 2 of 2"]); };
+  assert.deepEqual(changes(two(300), two(320)), []);
+});

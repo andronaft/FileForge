@@ -13,7 +13,7 @@ test("strings of a content stream: escapes, nesting, hex, comments, dictionaries
 });
 
 test("a picture inside the stream does not hide the text after it", () => {
-  assert.deepEqual(text(stringsIn(bytes("BI /W 2 /H 2 /BPC 8 ID (\x00\xff( EI\x01 EI Q (after) Tj"))), ["after"]);
+  assert.deepEqual(text(stringsIn(bytes("BI /W 2 /H 2 /BPC 8 ID (\x00\xff( EI\x01 EI Q BT (after) Tj"))), ["after"]);
 });
 
 test("a stream that does not parse gives null", () => {
@@ -21,7 +21,7 @@ test("a stream that does not parse gives null", () => {
 });
 
 // A font of six glyphs: 0 empty, 1–3 and 5 plain, 4 made of 1 and 5 (glyph 4 is "é": letter + accent).
-function font({ long = false } = {}) {
+function font({ long = false, mac = false, post = 0 } = {}) {
   const be = (...n) => n.flatMap((v) => [(v >> 8) & 255, v & 255]);
   const plain = (fill) => [...be(1, 0, 0, 9, 9), ...Array(8).fill(fill)];
   const both = [...be(0xffff, 0, 0, 9, 9), ...be(0x0022, 1), 0, 0, ...be(0x0002, 5), 0, 0];
@@ -35,6 +35,9 @@ function font({ long = false } = {}) {
     GSUB: Array(40).fill(7), cmap: [...be(0, 1, 3, 1, 0, 12), ...f4], glyf: shapes.flat(), head,
     loca: at.flatMap((o) => (long ? [...be(0), ...be(o)] : be(o / 2))), maxp: [...be(1, 0, 6)],
   };
+  // the same letters in a Mac table (format 0) only: é is 8E there
+  if (mac) tables.cmap = [...be(0, 1, 1, 0, 0, 12), ...be(0, 262, 0), ...Array.from({ length: 256 }, (_, c) => ({ 0x41: 1, 0x42: 2, 0x43: 3, 0x8e: 4 })[c] || 0)];
+  if (post) tables.post = [...be(post, 0), ...Array(28).fill(0)];
   const names = Object.keys(tables), dir = [], data = [];
   let pos = 12 + 16 * names.length;
   for (const n of names) {
@@ -76,4 +79,23 @@ test("anything that is not plain TrueType is left alone", () => {
   assert.equal(subsetGlyphs(bytes("OTTO\0\x01" + "\0".repeat(40)), new Set([1])), null);
   const cut = font().slice(0, 150);
   assert.equal(subsetGlyphs(cut, new Set([1])), null);
+});
+
+test("Windows codes with a font that has only a Mac table", () => {
+  assert.ok(simpleGlyphs(font({ mac: true }), new Set([0x41, 0xe9])).has(4), "é");
+});
+
+test("a letter that no table has may be found by its name: glyphs without a code stay", () => {
+  for (const mac of [false, true]) {
+    assert.ok(simpleGlyphs(font({ mac, post: 2 }), new Set([0x41, 0x8a])).has(5), "Š");
+    assert.ok(!simpleGlyphs(font({ mac, post: 3 }), new Set([0x41, 0x8a])).has(5), "a font without names");
+    assert.ok(!simpleGlyphs(font({ mac, post: 2 }), new Set([0x41, 0xe9])).has(5), "every letter is there");
+  }
+});
+
+test("two pictures with binary strings between them: the text is found, or the answer is null", () => {
+  const im = "q 9 0 0 9 5 5 cm BI /W 1 /H 1 /BPC 8 /CS /G ID U EI Q\n";
+  assert.deepEqual(text(stringsIn(bytes(`${im}BT /F1 40 Tf 20 40 Td(\0$\0%)Tj ET\n${im}BT <4142> Tj ET`))), ["\0$\0%", "AB"]);
+  assert.equal(stringsIn(bytes(`BI /W 1 ID U EI (\0$) Tj BI /W 1 ID U EI Q BT (x) Tj`)), null);
+  assert.deepEqual(text(stringsIn(bytes("BI /W 1 /F /A85 ID 5sdq EI (,D>  EI ) more~> EI Q BT /F1 9 Tf (after) Tj"))), ["after"]);
 });

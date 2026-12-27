@@ -70,3 +70,13 @@ test("a smooth change over many colours is found, and spreading the errors helps
   assert.ok(plain > 0.5, `plain ${plain}`);
   assert.ok(spread < plain, `spread ${spread}, plain ${plain}`);
 });
+
+test("256 greys next to each other all stay as they are", async () => {
+  const px = new Uint8ClampedArray(256 * 16 * 4);
+  for (let i = 0; i < 256 * 16; i++) px.set([i & 255, i & 255, i & 255, 255], i * 4);
+  const { blob, exact } = await smallPng(px, 256, 16);
+  assert.ok(exact);
+  const file = Buffer.from(await blob.arrayBuffer()), palette = file.subarray(file.indexOf("PLTE") + 4), at = file.indexOf("IDAT");
+  const rows = inflateSync(file.subarray(at + 4, at + 4 + file.readUInt32BE(at - 4)));
+  for (let i = 0; i < 256 * 16; i++) assert.equal(palette[3 * rows[(i >> 8) * 257 + 1 + (i & 255)]], i & 255);
+});

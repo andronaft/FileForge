@@ -52,9 +52,20 @@ export function stringsIn(bytes) {
     // inline picture: BI … ID <binary> EI
     if (c === 0x49 && bytes[i + 1] === 0x44 && WHITE.has(bytes[i + 2]) && (!i || WHITE.has(bytes[i - 1]) || bytes[i - 1] === 0x3e)) {
       let k = i + 3;
+      // a picture written as text may hold anything, "EI" too, but it says itself where it ends
+      const kind = /\/(A85|AHx|ASCII85Decode|ASCIIHexDecode)\b/.exec(LATIN1.decode(bytes.subarray(Math.max(0, i - 400), i)).split(/\bBI\b/).pop());
+      if (kind) {
+        do k = bytes.indexOf(0x3e, k) + 1; while (k && /85/.test(kind[1]) && bytes[k - 2] !== 0x7e); // ~> or >
+        if (!k) return null;
+      }
       for (; k < n; k++) {
-        if (bytes[k] !== 0x45 || bytes[k + 1] !== 0x49 || !WHITE.has(bytes[k - 1]) || !(k + 2 >= n || WHITE.has(bytes[k + 2]))) continue;
-        if (bytes.subarray(k + 2, k + 34).every((b) => WHITE.has(b) && b || (b > 31 && b < 127))) break;
+        if (bytes[k] !== 0x45 || bytes[k + 1] !== 0x49 || !(k + 2 >= n || WHITE.has(bytes[k + 2]))) continue;
+        // the real end is followed by readable commands; a string after them may hold any bytes, so look only up to it
+        const after = bytes.subarray(k + 2, k + 34), string = after.indexOf(0x28);
+        if (!(string < 0 ? after : after.subarray(0, string)).every((b) => WHITE.has(b) && b || (b > 31 && b < 127))) continue;
+        if (string >= 0 && string < 6) return null; // too little to tell
+        if (WHITE.has(bytes[k - 1]) || bytes[k - 1] === 0x3e) break;
+        if (string < 0) return null; // looks like the end, but without the space before it
       }
       if (k >= n) return null;
       i = k + 2;
@@ -85,29 +96,42 @@ const READINGS = ["windows-1252", "macintosh"].map((name) => new TextDecoder(nam
 const ALWAYS = [[0x20, 0x20], [0x27, 0x27], [0x2d, 0x2d], [0x60, 0x60], [0xa4, 0xa4], [0xaf, 0xaf], [0xb5, 0xb7], [0x394, 0x394], [0x3a9, 0x3a9], [0x3bc, 0x3bc],
   [0x2126, 0x2126], [0x2206, 0x2206], [0x2212, 0x221a], [0x131, 0x131], [0x141, 0x142], [0x152, 0x153], [0x192, 0x192], [0x2c6, 0x2dd], [0x2010, 0x2044], [0xfb00, 0xfb06]];
 
-/** Glyphs that `bytes` (a set of codes) can lead to in a simple, one byte per letter font, whatever its encoding; null if unsure. */
-export function simpleGlyphs(font, bytes) {
-  const cmap = tablesOf(font)?.get("cmap");
+const MAC_CODE = new Map([...READINGS[1]].map((letter, code) => [letter.charCodeAt(0), code]));
+
+/**
+ * Glyphs that `bytes` (a set of codes) can lead to in a simple, one byte per letter font, whatever its encoding; null
+ * if unsure. `mac`: the PDF says that the codes are Mac ones. When the font's tables lack one of the letters, a viewer
+ * looks for it by the glyph's name, so then every named glyph that no table leads to is kept as well.
+ */
+export function simpleGlyphs(font, bytes, mac = false) {
+  const tables = tablesOf(font), cmap = tables?.get("cmap");
   if (!cmap) return null;
   const v = view(cmap), out = new Set(), letters = new Set();
+  const mapped = new Set(), found = new Set(); // glyphs some code leads to; letters (as Unicode) that have one
   for (const b of bytes) {
     for (const base of [0, 0xf000, 0xf100, 0xf200]) letters.add(base + b);
     for (const reading of READINGS) letters.add(reading.charCodeAt(b));
   }
   for (const [a, b] of ALWAYS) for (let c = a; c <= b; c++) letters.add(c);
+  // A Mac table has the letters under Mac codes, also when the PDF uses Windows ones: é is E9 there and 8E here.
+  const macCodes = new Set([...bytes, ...[...letters].map((c) => MAC_CODE.get(c)).filter((c) => c !== undefined)]);
   for (let i = 0, n = v.getUint16(2); i < n; i++) {
-    const at = v.getUint32(8 + 8 * i), format = v.getUint16(at), wanted = (c) => letters.has(c);
-    if (format === 0) for (const c of bytes) out.add(cmap[at + 6 + c]);
+    const at = v.getUint32(8 + 8 * i), format = v.getUint16(at), isMac = v.getUint16(4 + 8 * i) === 1;
+    const take = (c, g) => {
+      if (!g) return;
+      mapped.add(g);
+      if ((isMac ? macCodes : letters).has(c)) { out.add(g); found.add(isMac ? READINGS[1].charCodeAt(c) : c); }
+    };
+    if (format === 0) for (let c = 0; c < 256; c++) take(c, cmap[at + 6 + c]);
     else if (format === 6) {
       const first = v.getUint16(at + 6), count = v.getUint16(at + 8);
-      for (let k = 0; k < count; k++) if (wanted(first + k)) out.add(v.getUint16(at + 10 + 2 * k));
+      for (let k = 0; k < count; k++) take(first + k, v.getUint16(at + 10 + 2 * k));
     } else if (format === 4) {
       const seg = v.getUint16(at + 6);
       for (let s = 0; s < seg; s += 2) {
         const end = v.getUint16(at + 14 + s), start = v.getUint16(at + 16 + seg + s);
         const delta = v.getUint16(at + 16 + 2 * seg + s), slot = at + 16 + 3 * seg + s, range = v.getUint16(slot);
         for (let c = start; c <= end && c < 0xffff; c++) {
-          if (!wanted(c)) continue;
           let g = c;
           if (range) {
             const p = slot + range + 2 * (c - start);
@@ -115,15 +139,24 @@ export function simpleGlyphs(font, bytes) {
             g = v.getUint16(p);
             if (!g) continue;
           }
-          out.add((g + delta) & 0xffff);
+          take(c, (g + delta) & 0xffff);
         }
       }
     } else if (format === 12) {
       for (let k = 0, m = v.getUint32(at + 12); k < m; k++) {
         const p = at + 16 + 12 * k, start = v.getUint32(p), end = Math.min(v.getUint32(p + 4), 0xffff), g = v.getUint32(p + 8);
-        for (let c = start; c <= end; c++) if (wanted(c)) out.add(g + c - start);
+        for (let c = start; c <= end; c++) take(c, g + c - start);
       }
     } else return null;
+  }
+  const lacks = [...bytes].some((b) => {
+    const letter = READINGS[mac ? 1 : 0].charCodeAt(b);
+    return letter > 0xa0 && letter !== 0xad && !found.has(letter) && ![0xf000, 0xf100, 0xf200].some((base) => found.has(base + b));
+  });
+  const post = tables.get("post"), names = post?.length >= 32 ? view(post).getUint32(0) : 0;
+  if (lacks && names !== 0x00030000) {
+    const count = tables.has("maxp") ? view(tables.get("maxp")).getUint16(4) : 0;
+    for (let g = 0; g < count; g++) if (!mapped.has(g)) out.add(g);
   }
   return out;
 }

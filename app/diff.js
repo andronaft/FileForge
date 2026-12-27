@@ -55,25 +55,38 @@ export function diffLines(a, b, maxD = 4000) {
 
 // ---------- documents ----------
 
-/** What two words must share to count as the same: ligatures and hyphens inside a word do not matter. */
-const keyOf = (word) => word.normalize("NFKC").replace(/\u00ad/g, "").replace(/(\p{L})[-\u2010\u2011](?=\p{L})/gu, "$1");
+const LIGATURES = ["ff", "fi", "fl", "ffi", "ffl", "st", "st"];
+/** What two words must share to count as the same: ligatures, soft hyphens and the kind of hyphen do not matter, but 10² is not 102 and "re-sign" is not "resign". */
+const keyOf = (word) => word.normalize("NFC").replace(/[\ufb00-\ufb06]/g, (c) => LIGATURES[c.charCodeAt(0) - 0xfb00]).replace(/\u00ad/g, "").replace(/[\u2010\u2011]/g, "-");
 
 /**
  * The lines of a document ({ page, text }) as one run of words ({ text, key, page }), so that a paragraph may break into
  * lines in another place. A word cut at the end of a line is put together again. One of the two first or
  * last lines that repeats on at least half of the pages (a header, "Page 3" with a number that grows with the page) is
  * taken once: otherwise it would land in the middle of a sentence whenever the text moves to another page. Lines that
- * differ in any other number are never taken for a header, so a changed amount cannot get lost.
+ * differ in any other number are never taken for a header, so a changed amount cannot get lost: a page number has to
+ * grow with the page (on at least three pages, unless it is the page's own number) and in every line of its kind, and a repeated line must be the only
+ * repeated one of its kind.
  */
 export function documentWords(lines) {
   // The line as it is, and once per number in it, with that number written as its distance from the page number.
-  const looks = ({ page, text }) => [text, ...[...text.matchAll(/\d{1,5}/g)].map((m) => `${text.slice(0, m.index)}\0${m[0] - page}\0${text.slice(m.index + m[0].length)}`)];
+  // `kind` is what is left without the number, `pages` how many pages it takes: two when the number is the page's own.
+  const looks = ({ page, text }) => [{ key: text, kind: `=${text.replace(/\d+/g, "\0")}`, pages: 2 }, ...[...text.matchAll(/\d{1,5}/g)].map((m) => {
+    const kind = `${text.slice(0, m.index)}\0${text.slice(m.index + m[0].length)}`;
+    return { key: `${kind}\0${m[0] - page}`, kind: `#${kind}\0${m.index}`, pages: Number(m[0]) === page ? 2 : 3 };
+  })];
   const edges = new Map(), byPage = new Map();
   lines.forEach((l, i) => { const p = byPage.get(l.page); if (p) p.push(i); else byPage.set(l.page, [i]); });
-  for (const at of byPage.values()) for (const i of new Set([...at.slice(0, 2), ...at.slice(-2)])) for (const k of looks(lines[i])) edges.set(k, [...(edges.get(k) || []), i]);
+  for (const at of byPage.values()) for (const i of new Set([...at.slice(0, 2), ...at.slice(-2)])) for (const { key, kind, pages } of looks(lines[i])) {
+    if (!edges.has(key)) edges.set(key, { kind, pages, at: [] });
+    edges.get(key).at.push(i);
+  }
+  const onPages = (at) => new Set(at.map((i) => lines[i].page)).size;
+  const rivals = new Map(); // how many different lines of one kind there are; single ones count only for page numbers
+  for (const { kind, pages, at } of edges.values()) if (kind[0] === "#" || onPages(at) > 1) rivals.set(kind, (rivals.get(kind) || 0) + 1);
   const once = [], skip = new Set();
-  for (const at of edges.values()) {
-    if (new Set(at.map((i) => lines[i].page)).size < Math.max(2, byPage.size / 2)) continue;
+  for (const { kind, pages, at } of edges.values()) {
+    if (onPages(at) < Math.max(pages, byPage.size / 2) || rivals.get(kind) > 1) continue;
     if (!at.some((i) => skip.has(i))) once.push(at[0]);
     at.forEach((i) => skip.add(i));
   }
@@ -82,7 +95,12 @@ export function documentWords(lines) {
   const add = ({ page, text }, joins) => {
     text.split(/\s+/).filter(Boolean).forEach((w, n) => {
       const last = words[words.length - 1];
-      if (joins && cut && n === 0 && /^\p{Ll}/u.test(w)) { last.text += w; last.key = keyOf(last.text); } else words.push({ text: w, key: keyOf(w), page });
+      if (joins && cut && n === 0 && /^\p{Ll}/u.test(w)) {
+        // the hyphen may belong to the word or only to the end of the line: compareWords() decides by the other text
+        last.whole = keyOf(last.text.replace(/[-\u2010\u00ad]$/, "") + w);
+        last.text += w;
+        last.key = keyOf(last.text);
+      } else words.push({ text: w, key: keyOf(w), page });
     });
     cut = /\p{L}[-\u2010\u00ad]$/u.test(text);
   };
@@ -98,7 +116,11 @@ export function documentWords(lines) {
  * null when the texts differ in too many places to match words.
  */
 export function compareWords(a, b, maxD = 6000) {
-  const ops = diffLines(a.map((w) => w.key), b.map((w) => w.key), maxD);
+  const keys = (words, others) => {
+    const there = new Set(others.flatMap((w) => (w.whole ? [w.whole] : [w.key])));
+    return words.map((w) => (w.whole && (there.has(w.whole) || !there.has(w.key)) ? w.whole : w.key));
+  };
+  const ops = diffLines(keys(a, b), keys(b, a), maxD);
   if (ops.coarse) return null;
   const parts = [];
   for (const o of ops) {

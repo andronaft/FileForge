@@ -73,3 +73,24 @@ test("nothing to save: a web page, zeros, a file with no complete page, an encry
   assert.equal(await salvagePdf(bytes(plain.slice(0, 60))), null);
   assert.equal(await salvagePdf(bytes(`${plain}${tail}trailer << /Encrypt 9 0 R >>`)), null);
 });
+
+/** A file whose objects are all packed: one object stream per list, with no table at the end. */
+const packedFile = (lists, eol = "\n") => Uint8Array.from("%PDF-1.5\n" + lists.map((objs, i) => {
+  let index = "", body = "";
+  for (const [num, o] of objs) { index += `${num} ${body.length} `; body += `${o} `; }
+  const data = deflateSync(Buffer.from(index + body, "latin1")).toString("latin1");
+  return `${50 + i} 0 obj\n<< /Type /ObjStm /N ${objs.length} /First ${index.length} /Filter /FlateDecode${eol ? "" : ` /Length ${data.length}`} >>stream\n${data}${eol}endstream\nendobj\n`;
+}).join(""), (c) => c.charCodeAt(0));
+const widthOf = async (file) => { const got = await salvage(file); return got && Number(/MediaBox\s*\[0 0 (\d+)/.exec(Buffer.from(got.bytes).toString("latin1"))[1]); };
+const pageOf = (width) => [3, `<< /Type /Page /MediaBox [0 0 ${width} 100] >>`];
+
+test("packed data that itself ends in a line break byte is read whole", async () => {
+  for (const eol of ["\n", "\r\n", ""]) for (let w = 100; w < 900; w++) assert.equal(await widthOf(packedFile([[pageOf(w)]], eol)), w, `${w} ${JSON.stringify(eol)}`);
+});
+
+test("of two copies of a page the later one in the file wins, packed or not", async () => {
+  assert.equal(await widthOf(packedFile([[pageOf(200)], [pageOf(700)]])), 700);
+  const plain = Buffer.from("3 0 obj\n<< /Type /Page /MediaBox [0 0 400 100] >>\nendobj\n"), pack = Buffer.from(packedFile([[pageOf(700)]]));
+  assert.equal(await widthOf(new Uint8Array(Buffer.concat([pack.subarray(0, 9), plain, pack.subarray(9)]))), 700);
+  assert.equal(await widthOf(new Uint8Array(Buffer.concat([pack, plain]))), 400);
+});
