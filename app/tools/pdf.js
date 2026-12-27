@@ -6,6 +6,7 @@ import { qpdf, qpdfMessage, pdfLock, decryptPdf, PdfPasswordError } from "../qpd
 import { toBrowserImage } from "../heic.js";
 import { bareJpeg } from "./metadata.js";
 import { inflate, unpredict, toRgba } from "../pdf-pixels.js";
+import { nupLayout } from "../nup-layout.js";
 
 const { PDFDocument, PDFDict, PDFName, PDFRef, PDFArray, PDFStream, degrees, PageSizes, StandardFonts, rgb } = PDFLib;
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("../../vendor/pdf.worker.min.mjs", import.meta.url).href;
@@ -1334,18 +1335,15 @@ const nupTool = {
   async run(files, _root, progress) {
     const o = this.opts, out = [];
     const n = Number(o.per.value);
-    const cols = { 1: 1, 2: 2, 4: 2, 6: 3, 9: 3, 16: 4 }[n], rows = n / cols;
     for (const file of files) {
       await progress?.tick(file.name);
       const src = await loadPdf(file);
       const doc = await PDFDocument.create();
       const embedded = await embedSeen(doc, src);
-      let base = o.sheet.value === "letter" ? PageSizes.Letter : o.sheet.value === "a3" ? PageSizes.A3 : PageSizes.A4;
+      const base = o.sheet.value === "letter" ? PageSizes.Letter : o.sheet.value === "a3" ? PageSizes.A3 : PageSizes.A4;
       const first = embedded[0];
-      const landscape = o.orient.value === "landscape" || (o.orient.value === "auto" && ((n === 2 && first.width <= first.height) || (n === 1 && first.width > first.height) || (n === 6 && first.width > first.height)));
-      const [sw, sh] = landscape ? [base[1], base[0]] : base;
       const m = Number(o.margin.value) * MM, g = Number(o.gap.value) * MM;
-      const cw = (sw - 2 * m - (cols - 1) * g) / cols, ch = (sh - 2 * m - (rows - 1) * g) / rows;
+      const { cols, sheet: [sw, sh], cell: [cw, ch] } = nupLayout(n, [first.width, first.height], base, { orient: o.orient.value, margin: m, gap: g });
       for (let k = 0; k < embedded.length; k += n) {
         const page = doc.addPage([sw, sh]);
         for (let j = 0; j < n && k + j < embedded.length; j++) {
