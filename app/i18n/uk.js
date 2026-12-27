@@ -1078,6 +1078,7 @@ export default {
   "{n} problems fixed": "виправлено проблем: {n}",
   "no damage found": "пошкоджень не знайдено",
   "rebuilt from what was left of the file": "зібрано з того, що лишилося від файлу",
+  "some text is lost: its fonts were in the missing part": "частину тексту втрачено: його шрифти були в частині, якої бракує",
   "Redact PDF": "Замалювати в PDF",
   "Black out names, numbers and signatures in a PDF for good. Pages you mark are rebuilt as images, so the hidden text is really gone and cannot be copied or searched back out.": "Назавжди замалюйте в PDF імена, номери й підписи. Позначені сторінки перебудовуються як зображення, тож прихований текст справді зникає: його не можна ні скопіювати, ні знайти пошуком.",
   "Redact & save": "Замалювати й зберегти",

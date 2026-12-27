@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Repair PDF** now rebuilds a file that was cut off during the download. Before, a PDF without its last kilobyte was
+  refused as too damaged, even with every page still in it. Pages that never arrived are still gone, and the result
+  says when a font was in the missing part, so that some text cannot be shown.
+
 ## 1.10.0
 
 ### Added

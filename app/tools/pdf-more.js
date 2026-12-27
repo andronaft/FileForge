@@ -2,6 +2,7 @@
 import { el, baseName, field, select, checkbox, formatBytes, plural, toast, t } from "../util.js";
 import { pdfjsOpen, openDoc, closeDocs, renderThumb, loadPdf, pdfBlob, canvasBlob, gutPage, sweepPdf } from "./pdf.js";
 import { qpdf, qpdfMessage, pdfLock, decryptPdf, PdfPasswordError } from "../qpdf.js";
+import { salvagePdf } from "../pdf-salvage.js";
 import { diffLines, unified } from "./text.js";
 
 const { PDFDocument } = PDFLib;
@@ -134,16 +135,25 @@ const repairTool = {
       const bytes = await bytesOf(file);
       const args = ["--password=", "--object-streams=generate", ...(this.opts.web.input.checked ? ["--linearize"] : []), "/in.pdf", "/out.pdf"];
       let res = await qpdf(bytes, args);
-      let rescued = false;
+      let rescued = false, lostFonts = false;
       if (!res.output || (res.code !== 0 && res.code !== 3)) {
         if (/invalid password/i.test(res.log)) throw new Error(t("{name} is password-protected. Remove the password with Unlock PDF first.", { name: file.name }));
-        // qpdf gives up on a file whose end is missing (a cut-off download). pdf-lib is more forgiving: it scans
-        // for whatever objects are there. Rebuild with it, then let qpdf tidy the result.
+        // qpdf gives up when it cannot find its way from the end of the file. pdf-lib scans the objects instead, but
+        // it still needs an unbroken tail; a download that was cut off is put together by salvagePdf().
+        // Whatever comes out, qpdf then tidies the result.
         const reason = qpdfMessage(res.log) || t("no readable pages");
         try {
-          const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, throwOnInvalidObject: false, updateMetadata: false });
-          if (!doc.getPageCount()) throw new Error("no pages");
-          const rebuilt = await doc.save();
+          let rebuilt;
+          try {
+            const doc = await PDFDocument.load(bytes, { ignoreEncryption: true, throwOnInvalidObject: false, updateMetadata: false });
+            if (!doc.getPageCount()) throw new Error("no pages");
+            rebuilt = await doc.save();
+          } catch (_) {
+            const saved = await salvagePdf(bytes);
+            if (!saved) throw new Error("no pages");
+            rebuilt = saved.bytes;
+            lostFonts = saved.lostFonts;
+          }
           const tidy = await qpdf(rebuilt, args);
           res = tidy.output && (tidy.code === 0 || tidy.code === 3) ? tidy : { code: 0, log: "", output: rebuilt };
           rescued = true;
@@ -154,7 +164,7 @@ const repairTool = {
       const problems = res.log.split("\n").filter((l) => /^WARNING:/.test(l)).length + (rescued ? 1 : 0);
       let pages = 0;
       try { pages = (await PDFDocument.load(res.output, { updateMetadata: false })).getPageCount(); } catch (_) { /* leave 0 */ }
-      out.push({ name: `${baseName(file.name)}-repaired.pdf`, blob: pdfBlob(res.output), note: `${plural(pages, "page")} · ${rescued ? t("rebuilt from what was left of the file") : problems ? t("{n} problems fixed", { n: problems }) : t("no damage found")}` });
+      out.push({ name: `${baseName(file.name)}-repaired.pdf`, blob: pdfBlob(res.output), note: `${plural(pages, "page")} · ${rescued ? t("rebuilt from what was left of the file") : problems ? t("{n} problems fixed", { n: problems }) : t("no damage found")}${lostFonts ? ` · ${t("some text is lost: its fonts were in the missing part")}` : ""}` });
     }
     return out;
   },
