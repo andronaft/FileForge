@@ -1,4 +1,5 @@
 import { metadataTool } from "./metadata.js";
+import { smallPng } from "../png-colours.js";
 import { el, baseName, field, select, number, checkbox, formatBytes, plural, toast, t } from "../util.js";
 import { isHeic, decodeHeic, canvasToBlob, warmHeic } from "../heic.js";
 
@@ -144,6 +145,15 @@ async function encode(canvas, mime, quality) {
   const blob = await new Promise((res) => source.toBlob(res, mime, mime === "image/png" ? undefined : quality));
   if (!blob) throw new Error("Encoding failed");
   return blob;
+}
+
+const isPng = (fmt) => fmt === "png" || fmt === "png8";
+
+/** A PNG with at most 256 colours. */
+async function encodePng8(source) {
+  const { w, h } = dims(source), c = makeCanvas(w, h), ctx = c.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(source, 0, 0);
+  return (await smallPng(ctx.getImageData(0, 0, w, h).data, w, h)).blob;
 }
 
 /** Run the full pipeline on one file. ops: {crop, rotate, flipH, flipV, width, height, format, quality} */
@@ -466,7 +476,7 @@ const rotateTool = {
 const compressTool = {
   id: "compress",
   title: "Compress image",
-  description: "Shrink file size with a quality slider and an optional maximum dimension. PNG is converted to WebP by default because PNG has no lossy mode.",
+  description: "Shrink file size with a quality slider and an optional maximum dimension. PNG becomes WebP by default, or stays PNG with at most 256 colours.",
   accept: "image/*",
   hint: "JPG, PNG, WebP — multiple files allowed",
   runLabel: "Compress",
@@ -476,7 +486,7 @@ const compressTool = {
     quality.addEventListener("input", () => { qLabel.textContent = quality.value; });
     const maxDim = number("", { min: 1, placeholder: "no limit" });
     const target = number("", { min: 1, placeholder: "no target" });
-    const format = select([["auto", "Auto (JPEG→JPEG, WebP→WebP, PNG→WebP)"], ["jpeg", "JPEG"], ["webp", "WebP"], ["png", "PNG (lossless, only resizes)"]], "auto");
+    const format = select([["auto", "Auto (JPEG→JPEG, WebP→WebP, PNG→WebP)"], ["jpeg", "JPEG"], ["webp", "WebP"], ["png8", "PNG, up to 256 colours (much smaller)"], ["png", "PNG (lossless, only resizes)"]], "auto");
     const estimate = el("div", { class: "stat", text: "" });
     root.append(
       el("div", { class: "row" }, [
@@ -516,11 +526,11 @@ const compressTool = {
       let w = d.w, h = d.h;
       if (limit && Math.max(w, h) > limit) { const k = limit / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); }
       estimate.textContent = "Estimating…";
-      const blob = await encode(resizeStage(img, w, h), MIME[fmt], fmt === "png" ? undefined : Number(o.quality.value) / 100);
+      const blob = fmt === "png8" ? await encodePng8(resizeStage(img, w, h)) : await encode(resizeStage(img, w, h), MIME[fmt], fmt === "png" ? undefined : Number(o.quality.value) / 100);
       if (my !== token) return;
       const saved = 1 - blob.size / file.size;
       const targetKb = Number(o.target.value);
-      estimate.textContent = `${file.name}: ${formatBytes(file.size)} → ${formatBytes(blob.size)} ${t("at quality {q}", { q: o.quality.value })} (${saved > 0 ? `−${Math.round(saved * 100)}%` : t("no gain, the original will be kept")})${targetKb > 0 && fmt !== "png" ? ` · ${t("the {kb} KB target is applied when you click Compress", { kb: targetKb })}` : ""}${w !== d.w ? ` · ${w} × ${h}` : ""}`;
+      estimate.textContent = `${file.name}: ${formatBytes(file.size)} → ${formatBytes(blob.size)}${isPng(fmt) ? "" : ` ${t("at quality {q}", { q: o.quality.value })}`} (${saved > 0 ? `−${Math.round(saved * 100)}%` : t("no gain, the original will be kept")})${targetKb > 0 && !isPng(fmt) ? ` · ${t("the {kb} KB target is applied when you click Compress", { kb: targetKb })}` : ""}${w !== d.w ? ` · ${w} × ${h}` : ""}`;
       try {
         const bmp = await createImageBitmap(blob);
         if (my !== token) { bmp.close(); return; }
@@ -539,7 +549,7 @@ const compressTool = {
       await progress?.tick(file.name);
       let fmt = o.format.value;
       if (fmt === "auto") fmt = file.type === "image/jpeg" || isHeic(file) ? "jpeg" : "webp";
-      const mime = MIME[fmt];
+      const mime = isPng(fmt) ? "image/png" : MIME[fmt];
       const img = await loadImage(file);
       const d = dims(img);
       const limit = Number(o.maxDim.value) || 0;
@@ -547,9 +557,9 @@ const compressTool = {
       if (limit && Math.max(w, h) > limit) { const k = limit / Math.max(w, h); w = Math.round(w * k); h = Math.round(h * k); }
       // Decode and resize once; the quality search below only re-encodes the same canvas.
       let canvas = resizeStage(img, w, h);
-      let blob = await encode(canvas, mime, Number(o.quality.value) / 100);
+      let blob = fmt === "png8" ? await encodePng8(canvas) : await encode(canvas, mime, Number(o.quality.value) / 100);
       const targetBytes = Number(o.target.value) * 1024;
-      if (targetBytes > 0 && fmt !== "png" && blob.size > targetBytes) {
+      if (targetBytes > 0 && !isPng(fmt) && blob.size > targetBytes) {
         // binary search the quality, then shrink the image if even the lowest quality is too big
         let lo = 5, hi = Number(o.quality.value) - 1, best = null;
         while (lo <= hi) {

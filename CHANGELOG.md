@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- **Compress image**: a PNG can stay a PNG and still get smaller, with at most 256 colours chosen for the picture. A
+  screenshot loses a bit over half of its size, a logo up to three quarters. Transparent areas stay transparent, and a
+  picture that has 256 colours or fewer keeps every one of them exactly.
+
 ### Fixed
 
 - **Repair PDF** now rebuilds a file that was cut off during the download. Before, a PDF without its last kilobyte was
