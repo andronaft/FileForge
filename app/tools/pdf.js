@@ -661,7 +661,7 @@ const SHRINK_LABEL = { high: "High quality", medium: "Balanced", low: "Small fil
  * pictures kept without loss (a PNG scan, a screenshot). Text, fonts and vector drawings are not touched.
  * Returns how many pictures got smaller and how many were worth trying.
  */
-async function shrinkImages(doc, maxSide, quality, gray, onImage) {
+async function shrinkImages(doc, fileSize, maxSide, quality, gray, onImage) {
   const { PDFRawStream, PDFArray, PDFNumber } = PDFLib;
   const N = (k) => PDFName.of(k);
   const images = [];
@@ -707,9 +707,12 @@ async function shrinkImages(doc, maxSide, quality, gray, onImage) {
     if (filters.length !== 1 || !(lossless || filters[0] === "/DCTDecode")) continue;
     if (lossless && (num(obj.dict, "BitsPerComponent", 8) !== 8 || !channelsOf(obj.dict.lookup(N("ColorSpace"))))) continue;
     if (obj.dict.has(N("ImageMask")) || obj.dict.has(N("Decode")) || obj.dict.lookup(N("Mask")) instanceof PDFArray) continue;
-    if (obj.contents.length < 20_000) continue; // icons and logos: nothing to win
+    if (obj.contents.length < 2_000) continue;
     images.push([obj, lossless]);
   }
+  // Icons and logos are not worth touching, unless small pictures are a good part of the file.
+  const small = images.filter(([obj]) => obj.contents.length < 20_000);
+  if (small.reduce((sum, [obj]) => sum + obj.contents.length, 0) < fileSize * 0.2) for (const item of small) images.splice(images.indexOf(item), 1);
   let shrunk = 0;
   for (const [n, [obj, lossless]] of images.entries()) {
     await onImage?.(n, images.length);
@@ -770,7 +773,7 @@ async function fitPdf(file, { level = "medium", limit = 0, gray = false }, tick)
   for (const lv of SHRINK_ORDER.slice(start)) {
     await tick?.(t(SHRINK_LABEL[lv]));
     const doc = await loadPdf(file);
-    const { shrunk, candidates } = await shrinkImages(doc, ...SHRINK[lv], gray);
+    const { shrunk, candidates } = await shrinkImages(doc, file.size, ...SHRINK[lv], gray);
     stripMetadata(doc);
     const blob = pdfBlob(await doc.save({ useObjectStreams: true, updateMetadata: false }));
     if (!best || blob.size < best.size) { best = blob; used = lv; pictures = shrunk; }

@@ -11,6 +11,8 @@
   photos pasted into Word, PDFs exported on a Mac. Before, only JPEG pictures were touched and the tool said there were
   none to compress. A picture is changed only when that saves at least 40% of its size, so a drawing that already
   packs well stays as it is.
+- **Compress PDF** also shrinks small pictures when they make up a fifth of the file or more. Before, anything under
+  20 KB was skipped, so a PDF full of thumbnails stayed as it was.
 - **Pages per sheet** puts two landscape pages (slides) one above the other. Before, they stood side by side on an
   upright sheet, as small as with four per sheet. The sheet is now turned whichever way keeps the pages largest.
 
