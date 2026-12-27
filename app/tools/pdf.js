@@ -1635,9 +1635,25 @@ const MM = 72 / 25.4;
  */
 function withTwins(doc, picked) {
   const all = new Set(picked), pages = doc.getPages(), ctx = doc.context;
-  const plain = new Map(); // streams with nothing but "q", "Q" and a matrix are often shared and show nothing
-  const shows = (s) => { if (!plain.has(s)) { const text = contentText(s); plain.set(s, text != null && /^[\s\d.+-]*(?:(?:q|Q|cm)[\s\d.+-]*)*$/.test(text)); } return !plain.get(s); };
+  const plain = new Map(); // streams with nothing but "q", "Q", a matrix and a clipping box are often shared and show nothing
+  const shows = (s) => { if (!plain.has(s)) { const text = contentText(s); plain.set(s, text != null && /^[\s\d.+-]*(?:(?:q|Q|cm|re|W\*?|n)[\s\d.+-]*)*$/.test(text)); } return !plain.get(s); };
   const drawn = pages.map(({ node }) => { const c = ctx.lookup(node.get(N("Contents"))); return new Set([node, ...(c instanceof PDFArray ? c.asArray().map((x) => ctx.lookup(x)) : [c]).filter((x) => x instanceof PDFStream)]); });
+  // The same spread may also be one Form XObject drawn on both pages. A letterhead is shared too, but it fits its page.
+  pages.forEach((page, i) => {
+    const box = visibleBox(page), seen = new Set();
+    const forms = (resources) => {
+      const list = ctx.lookup(ctx.lookup(resources)?.get?.(N("XObject")));
+      if (list instanceof PDFDict) for (const [, ref] of list.entries()) {
+        const x = ctx.lookup(ref);
+        if (!(x instanceof PDFStream) || seen.has(x) || x.dict.get(N("Subtype")) !== N("Form")) continue;
+        seen.add(x);
+        const b = ctx.lookup(x.dict.get(N("BBox"))), v = b instanceof PDFArray ? b.asArray().map((k) => ctx.lookup(k)?.asNumber?.() ?? 0) : [];
+        if (Math.abs(v[2] - v[0]) > box.width * 1.02 || Math.abs(v[3] - v[1]) > box.height * 1.02) drawn[i].add(x);
+        forms(x.dict.get(N("Resources")));
+      }
+    };
+    forms(page.node.Resources());
+  });
   const used = new Set();
   const take = (i) => { for (const x of drawn[i]) used.add(x); };
   for (const i of all) take(i);

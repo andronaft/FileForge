@@ -500,8 +500,8 @@ async function cleanOoxml(zip) {
 async function inspectBoxes(kind, blob) {
   if (kind === "heic") {
     const x = await readHeic(blob), out = [];
-    if (x.exif) {
-      const tiff = x.exif.slice(0, 65000), head = new Uint8Array(12), n = tiff.length + 8;
+    for (const whole of x.exif) {
+      const tiff = whole.slice(0, 65000), head = new Uint8Array(12), n = tiff.length + 8;
       head.set([0xff, 0xd8, 0xff, 0xe1, n >> 8, n & 255, 0x45, 0x78, 0x69, 0x66]); // the EXIF reader expects a JPEG
       const jpeg = new Uint8Array(12 + tiff.length);
       jpeg.set(head); jpeg.set(tiff, 12);
@@ -509,9 +509,17 @@ async function inspectBoxes(kind, blob) {
     }
     if (x.xmp) out.push(...xmpFindings(x.xmp));
     if (x.elsewhere) out.push(F("medium", "heic:elsewhere", "EXIF or XMP", t("present, but this tool cannot reach it"), { ...MANUAL, why: "Convert the photo to JPG instead: the conversion leaves that data out." }));
+    out.push(...videoFindings(x.motion, true));
+    if (x.patches.length && !out.some((f) => f.fix === "auto")) out.push(F("info", "video:other", "Other notes", "EXIF"));
     return { kind, findings: out, patches: x.patches };
   }
-  const { notes: n, others, sensor, xmp, patches } = await readVideo(blob), out = [];
+  const r = await readVideo(blob);
+  return { kind, findings: videoFindings(r, false), patches: r.patches };
+}
+
+/** Findings for what readVideo returns, or for the video inside a photo. */
+function videoFindings({ notes: n, others, sensor, texts, left, xmp }, inPhoto) {
+  const out = [], way = inPhoto ? "Convert the photo to JPG instead: the conversion leaves that data out." : "Convert video makes a file with only the picture and the sound.";
   const add = (sev, key, label, value) => { if (value) out.push(F(sev, `video:${key}`, label, value)); };
   add("high", "place", "GPS location", n.place?.join(" · "));
   add("high", "author", "Author", n.author?.join(", "));
@@ -522,8 +530,10 @@ async function inspectBoxes(kind, blob) {
   add("info", "comment", "Description", n.comment?.join(", "));
   add("info", "other", "Other notes", uniq(others).join(", "));
   if (xmp) out.push(...xmpFindings(xmp));
-  if (sensor.length) out.push(F("high", "video:sensor", "Track with sensor data", uniq(sensor).join(", "), { ...MANUAL, why: "Action cameras, drones and phones record movement next to the picture, sometimes the whole route. Convert video makes a file with only the picture and the sound." }));
-  return { kind, findings: out, patches };
+  if (sensor.length) out.push(F("high", "video:sensor", "Track with sensor data", uniq(sensor).join(", "), { ...MANUAL, why: `${t("Action cameras, drones and phones record movement next to the picture, sometimes the whole route.")} ${t(way)}` }));
+  if (texts.length) out.push(F("medium", "video:text", "Text track", uniq(texts).join(", "), { ...MANUAL, why: `${t("Usually subtitles, but some drones write the route there.")} ${t(way)}` }));
+  if (left.length) out.push(F("medium", "video:left", "Data this tool cannot read", uniq(left).join(", "), { ...MANUAL, why: `${t("Cameras and programs keep data for themselves there.")} ${t(way)}` }));
+  return out;
 }
 
 // ---------- any file ----------
@@ -567,8 +577,8 @@ const CHECKED = {
   jpeg: "Location, date, camera, software and author in EXIF; the embedded thumbnail; XMP and IPTC notes; comments; data after the end of the picture (previews, the video of a motion photo).",
   png: "Text notes, EXIF, XMP, Content Credentials, data of other programs, the time of the last change, data after the end of the picture.",
   webp: "Location, date, camera, software and author in EXIF; the embedded thumbnail; XMP; data after the end of the picture.",
-  heic: "Location, date, camera, software and author in EXIF; the embedded thumbnail; XMP.",
-  video: "Location, date, camera, software, title and author in the notes of an MP4, MOV or 3GP file; times in its headers; XMP; tracks with sensor data.",
+  heic: "Location, date, camera, software and author in EXIF; the embedded thumbnail; XMP; the video of a motion photo.",
+  video: "Location, date, camera, software, title and author in the notes of an MP4, MOV or 3GP file; times in its headers; XMP and Content Credentials; old notes in empty space; tracks with sensor data or text; data that cameras add after the video.",
   pdf: "Document properties and XMP, comments and highlights with their authors, filled form fields, attached files, scripts, hidden layers, cropped pages, pictures left from deleted pages, data inside photos, page thumbnails, earlier versions left by repeated saving.",
   docx: "Document properties (author, company, template, dates, editing time), custom properties, the preview picture, comments, tracked changes, hidden text, the list of people, the path of the template, cropped pictures, data inside photos.",
   xlsx: "Document properties, custom properties, the preview picture, hidden and very hidden sheets, comments, links to other files, the folder on the author's computer, cropped pictures, data inside photos.",

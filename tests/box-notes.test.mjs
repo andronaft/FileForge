@@ -60,11 +60,47 @@ test("a HEIC photo: EXIF and XMP are found through the index and overwritten", a
     box("iloc", n32(0), 0x44, 0, n16(3), ...[[1, picture], [2, exif], [3, xmp]].map(([id, data], i, list) => bytes(n16(id), n16(0), n16(1), n32(at + list.slice(0, i).reduce((s, x) => s + x[1].length, 0)), n32(data.length)))));
   const start = ftyp.length + meta(0).length + 8, file = new Blob([ftyp, meta(start), box("mdat", picture, exif, xmp)]);
   const r = await readHeic(file);
-  assert.equal(latin(r.exif.subarray(0, 2)), "MM");
-  assert.ok(latin(r.exif).includes("TestCam"));
+  assert.equal(latin(r.exif[0].subarray(0, 2)), "MM");
+  assert.ok(latin(r.exif[0]).includes("TestCam"));
   assert.ok(r.xmp.includes("Anna"));
   const copy = cleaned(file, r), text = latin(await all(copy)), again = await readHeic(copy);
   assert.equal(copy.size, file.size);
-  assert.deepEqual([again.exif, again.xmp, again.patches], [null, "", []]);
+  assert.deepEqual([again.exif, again.xmp, again.patches], [[], "", []]);
   assert.ok(text.includes("picture data") && !text.includes("TestCam") && !text.includes("Anna"));
+});
+
+const XYZ = box("udta", box("\u00a9xyz", n16(PLACE.length), n16(0x15c7), PLACE));
+const film = (...after) => new Blob([box("ftyp", "isom", n32(0)), box("mdat", "picture"), ...after]);
+const track = (id, handler, format, ...more) => box("trak", box("tkhd", n32(0), n32(0), n32(0), n32(id), n32(0)), ...more,
+  box("mdia", box("hdlr", n32(0), n32(0), handler, n32(0), n32(0), n32(0), 0), box("minf", box("stbl", box("stsd", n32(0), n32(1), box(format, n32(0), n32(0)))))));
+
+test("a video: old notes in empty space, a second index and the XML of a camera go too", async () => {
+  const file = film(box("moov", box("free", "old Anna")), box("free", XYZ), box("moov", XYZ), box("moof", box("traf", XYZ)), box("meta", n32(0), "serialNo 4471"), box("free", n32(0)));
+  const copy = cleaned(file, await readVideo(file)), text = latin(await all(copy)), again = await readVideo(copy);
+  assert.equal(copy.size, file.size);
+  for (const gone of ["48.8582", "Anna", "4471"]) assert.ok(!text.includes(gone), gone);
+  assert.deepEqual([again.patches, again.left], [[], []]);
+});
+
+test("a video: what stays is named", async () => {
+  const chapters = track(1, "vide", "avc1", box("tref", box("chap", n32(2))));
+  const r = await readVideo(film(box("moov", chapters, track(2, "text", "text"), track(3, "sbtl", "tx3g"), track(4, "meta", "abcd")), box("sefd", "Samsung")));
+  assert.deepEqual([r.texts, r.sensor, r.left], [["tx3g"], ["abcd"], ["sefd"]]);
+  assert.deepEqual((await readVideo(film(box("moov", XYZ), "a trailer of a camera"))).left, ["data after the end"]);
+  assert.deepEqual((await readVideo(film(box("moov", XYZ), bytes(n32(0), n32(0))))).left, []);
+});
+
+test("a HEIC photo: the video of a motion photo, notes inside the index, shared bytes, a broken list", async () => {
+  const exif = bytes(n32(6), "Exif", 0, 0, "MM", n16(42), n32(8), n16(0), n32(0), "TestCam");
+  const infe = (id) => box("infe", 2, 0, 0, 0, n16(id), n16(0), "Exif", 0);
+  const photo = (iloc) => new Blob([box("ftyp", "heic", n32(0)), box("meta", n32(0), box("iinf", n32(0), n16(2), infe(1), infe(2)), iloc, box("idat", exif)),
+    box("mpvd", box("ftyp", "mp42", n32(0)), box("moov", XYZ))]);
+  const item = (id) => bytes(n16(id), n16(1), n16(0), n16(1), n32(0), n32(exif.length));
+  const file = photo(box("iloc", 1, 0, 0, 0, 0x44, 0, n16(2), item(1), item(2)));
+  const r = await readHeic(file), text = latin(await all(cleaned(file, r)));
+  assert.equal(r.exif.length, 2);
+  assert.deepEqual(r.motion.notes.place, ["48.85820, 2.29450"]);
+  assert.ok(!r.elsewhere && !text.includes("TestCam") && !text.includes("48.8582"));
+  const broken = await readHeic(photo(box("iloc", n32(0), 0, 0, n16(1), n16(1), n16(0), n16(65535))));
+  assert.ok(broken.elsewhere);
 });

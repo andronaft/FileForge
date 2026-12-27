@@ -288,16 +288,25 @@ async function boxNotes(file) {
   const kind = boxKind(new Uint8Array(await file.slice(0, 32).arrayBuffer()));
   if (!kind) return null;
   if (kind === "heic") {
-    const x = await readHeic(file), rows = x.exif ? tiffRows(x.exif) : [];
+    const x = await readHeic(file), rows = x.exif.flatMap(tiffRows), motion = videoRows(x.motion);
     if (x.xmp) rows.push(["XMP metadata", formatBytes(x.xmp.length)]);
-    return { rows, patches: x.patches };
+    if (x.elsewhere) motion.stays.push(["EXIF or XMP", t("present, but this tool cannot reach it")]);
+    return { rows: [...rows, ...motion.rows], stays: motion.stays, patches: x.patches };
   }
-  const { notes: n, others, xmp, patches } = await readVideo(file), rows = [];
+  const r = await readVideo(file);
+  return { ...videoRows(r), patches: r.patches };
+}
+
+function videoRows({ notes: n, others, xmp, sensor, texts, left }) {
+  const rows = [], stays = [];
   for (const place of n.place || []) { const c = place.split(", "); rows.push(["GPS location", place, ...(c.length === 2 && c.every((v) => isFinite(v)) ? [mapLink(...c)] : [])]); }
   const add = (label, ...lists) => { const text = lists.flatMap((l) => l || []).join(" "); if (text) rows.push([label, text]); };
   add("Camera", n.make, n.model); add("Date taken", n.date?.slice(0, 1)); add("Software", n.software); add("Author", n.author); add("Title", n.title); add("Description", n.comment);
   if (others.length || xmp) rows.push(["Other notes", [...others.slice(0, 8), ...(xmp ? ["XMP"] : [])].join(", ")]);
-  return { rows, patches };
+  if (sensor.length) stays.push(["Track with sensor data", sensor.join(", ")]);
+  if (texts.length) stays.push(["Text track", texts.join(", ")]);
+  if (left.length) stays.push(["Data this tool cannot read", left.join(", ")]);
+  return { rows, stays };
 }
 
 export const metadataTool = {
@@ -314,7 +323,7 @@ export const metadataTool = {
     (async () => {
       for (const file of files.slice(0, 5)) {
         let rows = [];
-        try { rows = (await boxNotes(file))?.rows || exifRows(new Uint8Array(await file.arrayBuffer())); } catch (_) { rows = []; }
+        try { const x = await boxNotes(file); rows = (x && [...x.rows, ...x.stays]) || exifRows(new Uint8Array(await file.arrayBuffer())); } catch (_) { rows = []; }
         const table = el("table", { class: "meta" }, rows.map(([k, v, href]) => el("tr", {}, [el("th", { text: k }), el("td", {}, [href ? el("a", { href, target: "_blank", rel: "noopener", text: v }) : v])])));
         box.append(el("div", {}, [el("div", { class: "stat", text: file.name }), rows.length ? table : el("div", { class: "stat", text: "No EXIF data." })]));
       }
@@ -328,8 +337,8 @@ export const metadataTool = {
       const ext = file.name.includes(".") ? file.name.slice(file.name.lastIndexOf(".")) : "", name = `${baseName(file.name)}-clean${ext}`;
       const notes = await boxNotes(file).catch((err) => { throw new Error(`${file.name}: ${t(err.message)}`); });
       if (notes) {
-        const what = [...new Set(notes.rows.map(([label]) => t(label)))].join(", ");
-        out.push({ name, blob: new Blob(patched(file, notes.patches), { type: file.type }), note: notes.patches.length ? t("removed: {what}", { what: what || "EXIF" }) : t("no metadata found") });
+        const names = (list) => [...new Set(list.map(([label]) => t(label)))].join(", "), what = names(notes.rows);
+        out.push({ name, blob: new Blob(patched(file, notes.patches), { type: file.type }), note: notes.patches.length ? t("removed: {what}", { what: what || "EXIF" }) + (notes.stays.length ? ` · ${t("still inside: {what}", { what: names(notes.stays) })}` : "") : notes.stays.length ? t("still inside: {what}", { what: names(notes.stays) }) : t("no metadata found") });
         continue;
       }
       const b = new Uint8Array(await file.arrayBuffer());
