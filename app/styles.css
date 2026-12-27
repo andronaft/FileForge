@@ -411,6 +411,12 @@ table.meta td { padding: 3px 0; word-break: break-word; }
 .diff .l.add { background: color-mix(in srgb, var(--ok) 18%, transparent); }
 .diff .l.del { background: color-mix(in srgb, var(--danger) 16%, transparent); }
 .diff .l.ctx { color: var(--muted); }
+.diff.doc { font: inherit; font-size: 14px; line-height: 1.6; }
+.diff.doc .l { padding: 7px 10px; border-bottom: 1px solid var(--border); }
+.diff.doc .l:last-child { border-bottom: 0; }
+.diff.doc del, .diff.doc ins { padding: 1px 3px; margin-right: 4px; border-radius: 3px; }
+.diff.doc del { background: color-mix(in srgb, var(--danger) 18%, transparent); }
+.diff.doc ins { background: color-mix(in srgb, var(--ok) 22%, transparent); text-decoration: none; font-weight: 600; }
 .diff .l .n { display: inline-block; width: 3.5em; color: var(--muted); user-select: none; }
 .steps { display: flex; flex-direction: column; gap: 10px; }
 .step { border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }

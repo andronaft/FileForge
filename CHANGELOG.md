@@ -7,6 +7,10 @@
 - **Compress image**: a PNG can stay a PNG and still get smaller, with at most 256 colours chosen for the picture. A
   screenshot loses about 60% of its size, a logo close to 80%. Transparent areas stay transparent, and a
   picture that has 256 colours or fewer keeps every one of them exactly.
+- **Compare PDFs** now works word by word. Before, it went line by line, so one added word marked every line to the end of
+  the paragraph as changed. Text that only moved to another line or page is no longer reported, page numbers and
+  repeating headers are counted once, and words cut by a hyphen are put together. The report is a plain text file with
+  `[-removed-]` and `{+added+}` words.
 
 ### Fixed
 

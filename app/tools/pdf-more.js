@@ -3,7 +3,7 @@ import { el, baseName, field, select, checkbox, formatBytes, plural, toast, t } 
 import { pdfjsOpen, openDoc, closeDocs, renderThumb, loadPdf, pdfBlob, canvasBlob, gutPage, sweepPdf } from "./pdf.js";
 import { qpdf, qpdfMessage, pdfLock, decryptPdf, PdfPasswordError } from "../qpdf.js";
 import { salvagePdf } from "../pdf-salvage.js";
-import { diffLines, unified } from "./text.js";
+import { documentWords, compareWords } from "../diff.js";
 
 const { PDFDocument } = PDFLib;
 const PDF_ACCEPT = "application/pdf,.pdf";
@@ -367,7 +367,7 @@ async function pdfLines(file) {
 const comparePdfTool = {
   id: "pdf-compare",
   title: "Compare PDFs",
-  description: "See what changed between two versions of a PDF: the text of both is compared line by line, with added and removed lines highlighted and the pages they are on.",
+  description: "See what changed between two versions of a PDF: the text of both is compared word by word, with added and removed words marked and the pages they are on. Text that only moved to another line does not count.",
   keywords: ["diff", "difference", "changes", "versions", "contract", "revision", "порівняти", "різниця", "зміни"],
   accept: PDF_ACCEPT,
   orderable: true,
@@ -376,33 +376,36 @@ const comparePdfTool = {
   runLabel: "Save report",
   renderOptions(root, files) {
     const summary = el("div", { class: "stat", text: files.length < 2 ? "Add two PDFs to compare" : "Comparing…" });
-    const onlyChanges = checkbox("Only changed lines with context", true);
-    const out = el("div", { class: "diff", hidden: true });
+    const onlyChanges = checkbox("Only the changes, with a few words around them", true);
+    const out = el("div", { class: "diff doc", hidden: true });
     root.append(el("div", { class: "row" }, [onlyChanges.label]), summary, out);
-    this.ops = null;
+    this.parts = null;
     if (files.length < 2) return;
     const [fa, fb] = files;
     const show = () => {
-      const ops = this.ops; if (!ops) return;
-      const shown = onlyChanges.input.checked ? ops.filter((o, i) => o.type !== "ctx" || ops.slice(Math.max(0, i - 2), i + 3).some((x) => x.type !== "ctx")) : ops;
-      out.hidden = false;
-      out.replaceChildren(...shown.slice(0, 3000).map((o) => el("span", { class: `l ${o.type}` }, [el("span", { class: "n", text: `p${o.page}` }), (o.type === "add" ? "+ " : o.type === "del" ? "− " : "  ") + o.text])));
-      if (shown.length > 3000) out.append(el("span", { class: "l ctx", text: t("… {n} more lines", { n: shown.length - 3000 }) }));
+      if (!this.parts) return;
+      const blocks = changeBlocks(this.parts, onlyChanges.input.checked ? 8 : Infinity);
+      out.hidden = !blocks.length;
+      out.replaceChildren(...blocks.slice(0, 1500).map((b) => el("span", { class: "l" }, [el("span", { class: "n", text: `p${b.page}` }),
+        ...b.bits.map(({ type, text }) => (type === "same" ? document.createTextNode(`${text} `) : el(type, { text })))])));
+      if (blocks.length > 1500) out.append(el("span", { class: "l ctx", text: t("… {n} more changes", { n: blocks.length - 1500 }) }));
     };
     onlyChanges.input.addEventListener("change", show);
     this.ready = (async () => {
       const [a, b] = await Promise.all([pdfLines(fa), pdfLines(fb)]);
       if (!a.lines.length && !b.lines.length) { summary.textContent = t("Neither PDF has a text layer (scans?). Run them through Image to text (OCR) first."); summary.className = "stat bad"; return; }
-      if (a.lines.length + b.lines.length > 40000) { summary.textContent = t("Too long to compare: keep both PDFs under 20,000 lines of text"); return; }
-      const ops = diffLines(a.lines.map((l) => l.text), b.lines.map((l) => l.text)).map((o) => ({ ...o, page: o.type === "add" ? b.lines[o.b].page : a.lines[o.a].page }));
-      this.ops = ops; this.names = [fa.name, fb.name];
-      const add = ops.filter((o) => o.type === "add"), del = ops.filter((o) => o.type === "del");
-      const pages = [...new Set([...add, ...del].map((o) => o.page))].sort((x, y) => x - y);
-      this.summary = add.length || del.length
-        ? t("+{add} −{del} lines · changes on {pages}: {list}", { add: add.length, del: del.length, pages: plural(pages.length, "page"), list: pages.slice(0, 30).join(", ") + (pages.length > 30 ? "…" : "") })
+      const scan = !a.lines.length ? fa : !b.lines.length ? fb : null;
+      if (scan) { summary.textContent = t("{name} has no text layer (a scan?). Run it through Image to text (OCR) first.", { name: scan.name }); summary.className = "stat bad"; return; }
+      const parts = compareWords(documentWords(a.lines), documentWords(b.lines));
+      if (!parts) { summary.textContent = t("These two PDFs have almost nothing in common, so there is no list of changes to show."); summary.className = "stat bad"; return; }
+      this.parts = parts; this.names = [fa.name, fb.name];
+      const changed = parts.filter((p) => p.type === "change"), count = (k) => changed.reduce((n, p) => n + p[k].length, 0);
+      const pages = [...new Set(changed.map((p) => (p.add[0] || p.del[0]).page))].sort((x, y) => x - y);
+      this.summary = changed.length
+        ? t("Changes: {n} · words added: {add}, removed: {del} · pages: {list}", { n: changed.length, add: count("add"), del: count("del"), list: pages.slice(0, 30).join(", ") + (pages.length > 30 ? "…" : "") })
         : t("The text of both PDFs is identical ({a} and {b})", { a: plural(a.pages, "page"), b: plural(b.pages, "page") });
       summary.textContent = this.summary;
-      summary.className = `stat ${add.length || del.length ? "" : "ok"}`;
+      summary.className = `stat ${changed.length ? "" : "ok"}`;
       show();
     })();
     this.ready.catch((err) => { summary.textContent = err.message; summary.className = "stat bad"; });
@@ -410,10 +413,44 @@ const comparePdfTool = {
   async run(files) {
     if (files.length !== 2) throw new Error("Add exactly two PDFs: the original and the changed one");
     await this.ready;
-    if (!this.ops) throw new Error("There is no text to compare in these PDFs");
-    const text = `${this.summary}\n\n${unified(this.ops, this.names[0], this.names[1])}`;
-    return [{ name: `${baseName(files[1].name)}-changes.diff`, blob: new Blob([text], { type: "text/plain" }), note: formatBytes(text.length) }];
+    if (!this.parts) throw new Error("There is no text to compare in these PDFs");
+    const body = changeBlocks(this.parts, 8).map((b) => `p${b.page}: ${b.bits.map(({ type, text }) => (type === "del" ? `[-${text}-]` : type === "ins" ? `{+${text}+}` : text)).join(" ")}`);
+    const text = [`${this.names[0]} → ${this.names[1]}`, this.summary, body.length ? t("[-removed-] {+added+}") : "", ...body].filter(Boolean).join("\n\n");
+    return [{ name: `${baseName(files[1].name)}-changes.txt`, blob: new Blob([text], { type: "text/plain" }), note: formatBytes(text.length) }];
   },
 };
+
+/** Changes with up to `around` words of the text on both sides; changes that stand close together share a block. */
+function changeBlocks(parts, around) {
+  const words = (list) => list.map((w) => w.text).join(" ");
+  const blocks = [];
+  let block = null;
+  parts.forEach((p, i) => {
+    if (p.type === "same") {
+      const before = i > 0, after = i < parts.length - 1, n = p.same.length;
+      if (around === Infinity) {
+        // The whole text: a new block for every page, so that the page numbers stay next to the words.
+        for (let from = 0; from < n;) {
+          let to = from + 1;
+          while (to < n && p.same[to].page === p.same[from].page) to++;
+          if (!block || block.page !== p.same[from].page) blocks.push(block = { page: p.same[from].page, bits: [] });
+          block.bits.push({ type: "same", text: words(p.same.slice(from, to)) });
+          from = to;
+        }
+      } else if (before && after && n <= 2 * around) block.bits.push({ type: "same", text: words(p.same) });
+      else {
+        if (before) block.bits.push({ type: "same", text: `${words(p.same.slice(0, around))}${n > around ? " …" : ""}` });
+        block = after ? { page: 0, bits: [{ type: "same", text: `${n > around ? "… " : ""}${words(p.same.slice(-around))}` }] } : null;
+      }
+      return;
+    }
+    const page = (p.add[0] || p.del[0]).page;
+    if (!block || (around === Infinity && block.page !== page)) blocks.push(block = { page, bits: [] });
+    else if (!block.page) { block.page = page; blocks.push(block); }
+    if (p.del.length) block.bits.push({ type: "del", text: words(p.del) });
+    if (p.add.length) block.bits.push({ type: "ins", text: words(p.add) });
+  });
+  return parts.some((p) => p.type === "change") ? blocks : [];
+}
 
 export const pdfMoreTools = [protectTool, unlockTool, repairTool, redactPdfTool, comparePdfTool];

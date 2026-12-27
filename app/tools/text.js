@@ -1,65 +1,15 @@
 // Text and developer tools: diff, checksums, word count & case, JWT, URL, regex.
 import { el, baseName, field, select, checkbox, readText, readTextInfo, encodingNote, formatBytes, plural, toast, t } from "../util.js";
 import { copyButton } from "./data.js";
+import { diffLines } from "../diff.js";
+
+export { diffLines };
 
 const mono = (attrs = {}) => el("textarea", { spellcheck: "false", ...attrs });
 const stat = (text = "", cls = "") => el("div", { class: `stat ${cls}`.trim(), text });
 const debounce = (fn, ms = 150) => { let timer; return () => { clearTimeout(timer); timer = setTimeout(fn, ms); }; };
 
 // ---------- diff ----------
-
-/**
- * Line diff (Myers' O(ND) algorithm). Returns [{type: "ctx"|"add"|"del", a, b, text}].
- * Equal lines at both ends are set aside first, and each step keeps only its own diagonals in a typed array: a copy
- * of a Map per step took 1.8 GB for two unrelated 4,000-line texts. Past `maxD` differing lines the middle is no
- * longer matched line by line: it comes back as one removed and one added block and the result has `coarse` set.
- */
-export function diffLines(a, b, maxD = 4000) {
-  let pre = 0, suf = 0;
-  const short = Math.min(a.length, b.length);
-  while (pre < short && a[pre] === b[pre]) pre++;
-  while (suf < short - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
-  const n = a.length - pre - suf, m = b.length - pre - suf;
-  const lim = Math.min(n + m, maxD), off = lim + 1;
-  const v = new Int32Array(2 * lim + 3), trace = [];
-  let found = false;
-  outer: for (let d = 0; d <= lim; d++) {
-    trace.push(v.slice(off - d - 1, off + d + 2)); // diagonals -d-1 … d+1 as they stood before this step
-    for (let k = -d; k <= d; k += 2) {
-      let x = (k === -d || (k !== d && v[off + k - 1] < v[off + k + 1])) ? v[off + k + 1] : v[off + k - 1] + 1;
-      let y = x - k;
-      while (x < n && y < m && a[pre + x] === b[pre + y]) { x++; y++; }
-      v[off + k] = x;
-      if (x >= n && y >= m) { found = true; break outer; }
-    }
-  }
-  const mid = [];
-  if (found) {
-    // Walk the trace back to produce the edit script.
-    let x = n, y = m;
-    for (let d = trace.length - 1; d >= 0; d--) {
-      const vd = trace[d], at = (k) => vd[k + d + 1];
-      const k = x - y;
-      const prevK = (k === -d || (k !== d && at(k - 1) < at(k + 1))) ? k + 1 : k - 1;
-      const prevX = at(prevK), prevY = prevX - prevK;
-      while (x > prevX && y > prevY) { mid.push({ type: "ctx", a: pre + x - 1, b: pre + y - 1, text: a[pre + x - 1] }); x--; y--; }
-      if (d > 0) {
-        if (x === prevX) { mid.push({ type: "add", b: pre + y - 1, text: b[pre + y - 1] }); y--; }
-        else { mid.push({ type: "del", a: pre + x - 1, text: a[pre + x - 1] }); x--; }
-      }
-    }
-    mid.reverse();
-  } else {
-    for (let i = 0; i < n; i++) mid.push({ type: "del", a: pre + i, text: a[pre + i] });
-    for (let j = 0; j < m; j++) mid.push({ type: "add", b: pre + j, text: b[pre + j] });
-  }
-  const ops = [];
-  for (let i = 0; i < pre; i++) ops.push({ type: "ctx", a: i, b: i, text: a[i] });
-  for (const o of mid) ops.push(o);
-  for (let i = 0; i < suf; i++) ops.push({ type: "ctx", a: pre + n + i, b: pre + m + i, text: a[pre + n + i] });
-  if (!found) ops.coarse = true;
-  return ops;
-}
 
 export function unified(ops, nameA, nameB) {
   const out = [`--- ${nameA}`, `+++ ${nameB}`];
