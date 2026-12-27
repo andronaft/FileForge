@@ -234,6 +234,25 @@ function dropOrphans(doc) {
   return n;
 }
 
+/**
+ * Pictures and drawn blocks that are in the file but on no page, as after a page was deleted by a program that leaves its
+ * pictures in the common list. Returns { pictures, blocks }. Changes `doc`: give it a copy that is not needed later.
+ */
+function unusedContent(doc) {
+  const ctx = doc.context, found = new Map(), masks = new Set();
+  for (const [ref, obj] of ctx.enumerateIndirectObjects()) {
+    if (!(obj instanceof PDFStream)) continue;
+    const kind = obj.dict.get(N("Subtype"));
+    if (kind === N("Image") || kind === N("Form")) found.set(ref, kind);
+    for (const k of ["SMask", "Mask"]) { const m = obj.dict.get(N(k)); if (m instanceof PDFRef) masks.add(m.tag); }
+  }
+  if (!found.size) return { pictures: 0, blocks: 0 };
+  tightenResources(doc);
+  dropOrphans(doc);
+  const count = (kind) => [...found].filter(([ref, k]) => k === N(kind) && !masks.has(ref.tag) && !ctx.lookup(ref)).length;
+  return { pictures: count("Image"), blocks: count("Form") };
+}
+
 /** Removes form fields whose every widget sat on a deleted page (`gone` holds the tags of those pages' annotations). */
 function pruneFields(doc, gone) {
   const ctx = doc.context, form = ctx.lookup(doc.catalog.get(N("AcroForm")));
@@ -2292,4 +2311,4 @@ const signTool = {
 export const pdfTools = [mergeTool, splitTool, signTool, reorderTool, rotatePdfTool, deletePagesTool, cropPdfTool, nupTool, bookletTool, pageNumbersTool, watermarkPdfTool, stampTool, formTool, compressPdfTool, pdfMetadataTool, imagesToPdfTool, pdfToImagesTool, extractImagesTool, pdfToTextTool];
 
 // Shared with the PDF tools in pdf-more.js (passwords, repair, redact, compare).
-export { shrinkFonts, pdfjsLib, pdfjsOpen, openDoc, closeDocs, renderThumb, renderPages, loadPdf, pdfBlob, fontFor, gutPage, annotsOf, emptyAnnots, tightenResources, annotsShown, sweepPdf, stripMetadata, jpegInside, infoRows, pageView, embedPicture, fitPdf, rasterisePdf, toBlob as canvasBlob };
+export { shrinkFonts, pdfjsLib, pdfjsOpen, openDoc, closeDocs, renderThumb, renderPages, loadPdf, pdfBlob, fontFor, unusedContent, gutPage, annotsOf, emptyAnnots, tightenResources, annotsShown, sweepPdf, stripMetadata, jpegInside, infoRows, pageView, embedPicture, fitPdf, rasterisePdf, toBlob as canvasBlob };

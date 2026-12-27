@@ -11,6 +11,8 @@
   the paragraph as changed. Text that only moved to another line or page is no longer reported, page numbers and
   repeating headers are counted once, and words cut by a hyphen are put together. The report is a plain text file with
   `[-removed-]` and `{+added+}` words.
+- **Privacy check** finds pictures and text that are in a PDF but on none of its pages. They often stay after a page was
+  deleted in another program. The clean copy does not have them.
 
 ### Fixed
 

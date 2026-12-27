@@ -2,7 +2,7 @@
 // parts), and cleaned copies. The report never says "clean": it lists what was looked for and what was found.
 import { el, checkbox, formatBytes, baseName, plural, t } from "../util.js";
 import { exifRows, cleanImage } from "./metadata.js";
-import { loadPdf, stripMetadata, sweepPdf, infoRows, jpegInside } from "./pdf.js";
+import { loadPdf, stripMetadata, sweepPdf, unusedContent, infoRows, jpegInside } from "./pdf.js";
 
 // ---- pure:start ---- Everything down to pure:end works on bytes and parsed packages, and is tested in node.
 
@@ -319,6 +319,19 @@ function inspectPdfBytes(b, doc) {
   })] : [];
 }
 
+/** Pictures and blocks that no page shows any more. Looks in a second copy, because the search changes the document. */
+async function inspectPdfRest(bytes, doc) {
+  let rest;
+  try {
+    const src = doc.isEncrypted || indexOf(bytes, "/Encrypt") >= 0 ? await doc.save({ updateFieldAppearances: false }) : bytes;
+    rest = unusedContent(await PDFLib.PDFDocument.load(src, { updateMetadata: false }));
+  } catch (_) { return []; } // a file this unusual is still checked for everything else
+  const what = [rest.pictures && plural(rest.pictures, "picture"), rest.blocks && plural(rest.blocks, "block")].filter(Boolean);
+  return what.length ? [F("high", "pdf:unused", "Pictures and text that no page shows", what.join(", "), {
+    why: "This often stays when a page was deleted in another program. Nobody sees it on the pages, but it can be taken out of the file. The clean copy does not have it.",
+  })] : [];
+}
+
 async function cleanPdf(doc, opt = {}) {
   const p = pdfAccess(doc), { N } = p;
   stripMetadata(doc);
@@ -486,7 +499,7 @@ async function inspect(bytes, doc) {
   const kind = sniff(bytes);
   if (kind === "pdf") {
     doc ||= await PDFLib.PDFDocument.load(bytes, { updateMetadata: false });
-    return { kind, findings: [...inspectPdfDoc(doc), ...inspectPdfBytes(bytes, doc)] };
+    return { kind, findings: [...inspectPdfDoc(doc), ...await inspectPdfRest(bytes, doc), ...inspectPdfBytes(bytes, doc)] };
   }
   if (kind === "zip") return (await inspectOoxml(await JSZip.loadAsync(bytes))) || { kind: null, findings: [] };
   return { kind, findings: kind === "jpeg" ? inspectJpeg(bytes) : kind === "png" ? inspectPng(bytes) : kind === "webp" ? inspectWebp(bytes) : [] };
@@ -510,7 +523,7 @@ const CHECKED = {
   jpeg: "Location, date, camera, software and author in EXIF; the embedded thumbnail; XMP and IPTC notes; comments; data after the end of the picture (previews, the video of a motion photo).",
   png: "Text notes, EXIF, XMP, Content Credentials, data of other programs, the time of the last change, data after the end of the picture.",
   webp: "Location, date, camera, software and author in EXIF; the embedded thumbnail; XMP; data after the end of the picture.",
-  pdf: "Document properties and XMP, comments and highlights with their authors, filled form fields, attached files, scripts, hidden layers, cropped pages, data inside photos, page thumbnails, earlier versions left by repeated saving.",
+  pdf: "Document properties and XMP, comments and highlights with their authors, filled form fields, attached files, scripts, hidden layers, cropped pages, pictures left from deleted pages, data inside photos, page thumbnails, earlier versions left by repeated saving.",
   docx: "Document properties (author, company, template, dates, editing time), custom properties, the preview picture, comments, tracked changes, hidden text, the list of people, the path of the template, data inside photos.",
   xlsx: "Document properties, custom properties, the preview picture, hidden and very hidden sheets, comments, links to other files, the folder on the author's computer, data inside photos.",
   pptx: "Document properties, custom properties, the preview picture, speaker notes, hidden slides, comments, data inside photos.",
