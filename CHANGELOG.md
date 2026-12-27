@@ -13,6 +13,9 @@
   packs well stays as it is.
 - **Compress PDF** also shrinks small pictures when they make up a fifth of the file or more. Before, anything under
   20 KB was skipped, so a PDF full of thumbnails stayed as it was.
+- **Compress PDF** takes letters that the document never uses out of its embedded TrueType fonts, so files made mostly
+  of text get smaller too. The pages look exactly the same and the text can still be copied. Fonts are left alone in
+  forms that can be filled in, in OpenType (CFF) fonts and wherever the encoding is unusual.
 - **Pages per sheet** puts two landscape pages (slides) one above the other. Before, they stood side by side on an
   upright sheet, as small as with four per sheet. The sheet is now turned whichever way keeps the pages largest.
 

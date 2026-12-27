@@ -7,6 +7,7 @@ import { toBrowserImage } from "../heic.js";
 import { bareJpeg } from "./metadata.js";
 import { inflate, unpredict, toRgba } from "../pdf-pixels.js";
 import { nupLayout } from "../nup-layout.js";
+import { stringsIn, simpleGlyphs, subsetGlyphs } from "../font-subset.js";
 
 const { PDFDocument, PDFDict, PDFName, PDFRef, PDFArray, PDFStream, degrees, PageSizes, StandardFonts, rgb } = PDFLib;
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL("../../vendor/pdf.worker.min.mjs", import.meta.url).href;
@@ -743,6 +744,99 @@ async function shrinkImages(doc, fileSize, maxSide, quality, gray, onImage) {
   return { shrunk, candidates: images.length };
 }
 
+/**
+ * Empty the letter shapes that a document never shows out of its embedded TrueType fonts. To be on the safe side a font
+ * keeps every code found in any text of the document, not only in its own, and anything unusual (a form that can still
+ * be filled in, an unknown encoding, a stream that does not parse) leaves the font alone. Returns how many got smaller.
+ */
+function shrinkFonts(doc) {
+  const { PDFRawStream } = PDFLib;
+  const N = (k) => PDFName.of(k), ctx = doc.context;
+  const form = ctx.lookup(doc.catalog.get(N("AcroForm")));
+  if (form instanceof PDFDict && (form.has(N("XFA")) || ctx.lookup(form.get(N("Fields")))?.size?.())) return 0;
+  const users = new Map(); // font file tag → { ref, fonts: [{ font, child, descriptor }], strange }
+  const content = new Set(), streams = (v) => {
+    const o = ctx.lookup(v);
+    if (o instanceof PDFStream) content.add(o);
+    else if (o instanceof PDFArray) o.asArray().forEach(streams);
+    else if (o instanceof PDFDict) o.values().forEach(streams);
+  };
+  const known = (ref, item) => {
+    if (!users.has(ref.tag)) users.set(ref.tag, { ref, fonts: [], strange: false });
+    if (item) users.get(ref.tag).fonts.push(item); else users.get(ref.tag).strange = true;
+  };
+  const claimed = new Set(), descriptors = [];
+  const walk = (o) => {
+    if (o instanceof PDFArray) return o.asArray().forEach(walk);
+    if (o instanceof PDFStream) {
+      if (String(o.dict.get(N("Subtype"))) === "/Form" || o.dict.has(N("PatternType"))) content.add(o);
+      return walk(o.dict);
+    }
+    if (!(o instanceof PDFDict)) return undefined;
+    if (String(o.get(N("Type"))) === "/Page") streams(o.get(N("Contents")));
+    if (o.has(N("AP"))) streams(o.get(N("AP")));
+    if (o.has(N("CharProcs"))) streams(o.get(N("CharProcs")));
+    if (o.get(N("FontFile2")) instanceof PDFRef) descriptors.push(o);
+    const kind = String(o.lookup(N("Subtype")));
+    if (kind === "/Type0" || kind === "/TrueType") {
+      const child = kind === "/Type0" ? ctx.lookup(ctx.lookup(o.get(N("DescendantFonts")))?.get?.(0)) : o;
+      const descriptor = child instanceof PDFDict ? ctx.lookup(child.get(N("FontDescriptor"))) : null;
+      const file = descriptor instanceof PDFDict ? descriptor.get(N("FontFile2")) : null;
+      if (file instanceof PDFRef) { claimed.add(descriptor); known(file, { font: o, child, descriptor, wide: kind === "/Type0" }); }
+    }
+    return o.values().forEach(walk);
+  };
+  for (const [, o] of ctx.enumerateIndirectObjects()) walk(o);
+  for (const d of descriptors) if (!claimed.has(d)) known(d.get(N("FontFile2")), null);
+  if (!users.size) return 0;
+
+  const decode = (o) => (o instanceof PDFRawStream ? PDFLib.decodePDFRawStream(o).decode() : o.getUnencodedContents?.() ?? o.getContents());
+  const codes = new Set(), singles = new Set();
+  for (const o of content) {
+    const strings = stringsIn(decode(o));
+    if (!strings) return 0;
+    for (const s of strings) {
+      for (const b of s) singles.add(b);
+      for (let i = 0; i + 1 < s.length; i += 2) codes.add(s[i] * 256 + s[i + 1]);
+    }
+  }
+  let shrunk = 0;
+  for (const { ref, fonts, strange } of users.values()) {
+    const old = ctx.lookup(ref);
+    if (strange || !(old instanceof PDFRawStream) || old.contents.length < 8_000) continue;
+    const bytes = decode(old), keep = new Set();
+    const sure = fonts.every(({ font, child, wide }) => {
+      const encoding = font.lookup(N("Encoding"));
+      if (!wide) {
+        if (encoding instanceof PDFDict && encoding.has(N("Differences"))) return false;
+        const glyphs = simpleGlyphs(bytes, singles);
+        glyphs?.forEach((g) => keep.add(g));
+        return !!glyphs;
+      }
+      if (!["/Identity-H", "/Identity-V"].includes(String(encoding))) return false;
+      const map = child.lookup(N("CIDToGIDMap"));
+      if (map instanceof PDFStream) {
+        const m = decode(map);
+        for (const c of codes) if (2 * c + 1 < m.length) keep.add(m[2 * c] * 256 + m[2 * c + 1]);
+      } else for (const c of codes) keep.add(c);
+      return true;
+    });
+    const small = sure && subsetGlyphs(bytes, keep);
+    if (!small) continue;
+    const stream = ctx.flateStream(small, { Length1: small.length });
+    if (stream.contents.length > old.contents.length * 0.9) continue;
+    ctx.assign(ref, stream);
+    // A font with letters missing says so in its name: six capitals and a plus.
+    const tag = Array.from({ length: 6 }, (_, i) => String.fromCharCode(65 + (Math.floor(ref.objectNumber / 26 ** i) % 26))).join("");
+    for (const { font, child, descriptor } of fonts) for (const [dict, key] of [[font, "BaseFont"], [child, "BaseFont"], [descriptor, "FontName"]]) {
+      const name = dict.lookup(N(key));
+      if (name instanceof PDFName && !/^[A-Z]{6}\+/.test(name.decodeText())) dict.set(N(key), PDFName.of(`${tag}+${name.decodeText()}`));
+    }
+    shrunk++;
+  }
+  return shrunk;
+}
+
 /** Every page as a JPEG at `dpi`: the last resort, text stops being text. `paint(canvas)` may draw over each page first. */
 async function rasterisePdf(file, dpi, quality, gray, progress, paint) {
   const doc = await PDFDocument.create();
@@ -775,6 +869,7 @@ async function fitPdf(file, { level = "medium", limit = 0, gray = false }, tick)
     const doc = await loadPdf(file);
     const { shrunk, candidates } = await shrinkImages(doc, file.size, ...SHRINK[lv], gray);
     stripMetadata(doc);
+    try { shrinkFonts(doc); } catch (err) { console.warn("Fonts left as they are:", err); }
     const blob = pdfBlob(await doc.save({ useObjectStreams: true, updateMetadata: false }));
     if (!best || blob.size < best.size) { best = blob; used = lv; pictures = shrunk; }
     // a gentle level may shrink nothing where a stronger one would, so only a file without pictures ends the search
@@ -1950,4 +2045,4 @@ const signTool = {
 export const pdfTools = [mergeTool, splitTool, signTool, reorderTool, rotatePdfTool, deletePagesTool, cropPdfTool, nupTool, bookletTool, pageNumbersTool, watermarkPdfTool, stampTool, formTool, compressPdfTool, pdfMetadataTool, imagesToPdfTool, pdfToImagesTool, extractImagesTool, pdfToTextTool];
 
 // Shared with the PDF tools in pdf-more.js (passwords, repair, redact, compare).
-export { pdfjsLib, pdfjsOpen, openDoc, closeDocs, renderThumb, renderPages, loadPdf, pdfBlob, fontFor, gutPage, sweepPdf, stripMetadata, infoRows, pageView, embedPicture, fitPdf, rasterisePdf, toBlob as canvasBlob };
+export { shrinkFonts, pdfjsLib, pdfjsOpen, openDoc, closeDocs, renderThumb, renderPages, loadPdf, pdfBlob, fontFor, gutPage, sweepPdf, stripMetadata, infoRows, pageView, embedPicture, fitPdf, rasterisePdf, toBlob as canvasBlob };
