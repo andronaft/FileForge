@@ -36,12 +36,7 @@ def stub(target, keep_query=False):
 
 shutil.rmtree(OUT, ignore_errors=True)
 (OUT / "app").mkdir(parents=True)
-# SuperLaunchList free-listing badge: their verifier fetches the submitted page (this redirect stub) and
-# requires a dofollow anchor, so the badge lives in the root stub's HTML (dofollow — it is our own markup).
-SLL_BADGE = ('<p><a href="https://superlaunchlist.com?ref=https%3A%2F%2Fandronaft.github.io%2FFileForge%2F">'
-             '<img src="https://superlaunchlist.com/badge.svg" alt="Featured on SuperLaunch List" '
-             'width="174" height="42"></a></p>')
-(OUT / "index.html").write_text(stub(f"{NEW}/app/", keep_query=True).replace("</html>", SLL_BADGE + "\n</html>"))
+(OUT / "index.html").write_text(stub(f"{NEW}/app/", keep_query=True))
 (OUT / "app" / "index.html").write_text(stub(f"{NEW}/app/", keep_query=True))
 (OUT / "privacy.html").write_text(stub(f"{NEW}/privacy.html"))
 (OUT / "404.html").write_text(stub(f"{NEW}/app/"))
